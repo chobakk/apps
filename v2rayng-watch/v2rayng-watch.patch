@@ -1,0 +1,348 @@
+diff --git a/V2rayNG/app/build.gradle.kts b/V2rayNG/app/build.gradle.kts
+index 7e13c81..d25966c 100644
+--- a/V2rayNG/app/build.gradle.kts
++++ b/V2rayNG/app/build.gradle.kts
+@@ -8,9 +8,10 @@ plugins {
+ android {
+     namespace = "com.v2ray.ang"
+     compileSdk = 37
++    buildToolsVersion = "37.0.0"
+ 
+     defaultConfig {
+-        applicationId = "com.v2ray.ang"
++        applicationId = "com.v2ray.ang.watch" // watch build: installs beside stock v2rayNG
+         minSdk = 24
+         targetSdk = 37
+         versionCode = 755
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index 7b2a0d6..faada21 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -10,6 +10,7 @@
+         android:smallScreens="true"
+         android:xlargeScreens="true" />
+ 
++    <uses-feature android:name="android.hardware.type.watch" />
+     <uses-feature
+         android:name="android.hardware.camera"
+         android:required="false" />
+@@ -51,6 +52,9 @@
+         android:supportsRtl="true"
+         android:theme="@style/AppThemeDayNight.NoActionBar"
+         android:usesCleartextTraffic="true">
++        <meta-data
++            android:name="com.google.android.wearable.standalone"
++            android:value="true" />
+ 
+         <service
+             android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
+index af12514..4134ed5 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/handler/SettingsManager.kt
+@@ -419,8 +419,8 @@ object SettingsManager {
+      * @return True if VPN mode is enabled, false otherwise.
+      */
+     fun isVpnMode(): Boolean {
+-        val mode = MmkvManager.decodeSettingsString(AppConfig.PREF_MODE)
+-        return mode == null || mode == VPN
++        // Watch build: Wear OS has no VPN system service (VpnService.prepare crashes), so always proxy-only.
++        return false
+     }
+ 
+     /**
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+index 29b922a..b3726a4 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt
+@@ -101,7 +101,7 @@ class MainActivity : HelperBaseComponentActivity() {
+     @Composable
+     override fun ScreenContent() {
+         BackHandler { moveTaskToBack(false) }
+-        MainScreen(
++        WatchMainScreen(
+             mainViewModel = mainViewModel,
+             onAction = { action ->
+                 when (action) {
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+index 18fc820..60cd011 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainViewModel.kt
+@@ -422,8 +422,12 @@ class MainViewModel(
+ 
+     private fun resolveSelectedGroup(groups: List<GroupMapItem>): String {
+         val current = uiState.value.selectedGroupId
++        // Watch build: the single-group screen should open on the group holding the selected server.
++        val selectedServerGroup = dataSource.getSelectServer()
++            ?.let { dataSource.decodeServerConfig(it)?.subscriptionId }
+         val resolved = when {
+             groups.isEmpty() -> ""
++            groups.any { it.id == selectedServerGroup } -> selectedServerGroup!!
+             groups.any { it.id == current } -> current
+             else -> groups.first().id
+         }
+@@ -781,6 +785,9 @@ class MainViewModel(
+         _uiState.update { it.copy(selectedGuid = guid) }
+     }
+ 
++    /** Remarks of a server in any group (the watch screen shows only one group at a time). */
++    fun serverRemarks(guid: String?): String? = guid?.let { dataSource.decodeServerConfig(it)?.remarks }
++
+     fun refreshSelectedGuid() {
+         _uiState.update { it.copy(selectedGuid = dataSource.getSelectServer()) }
+     }
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/WatchMainScreen.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/WatchMainScreen.kt
+new file mode 100644
+index 0000000..b329bc7
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/WatchMainScreen.kt
+@@ -0,0 +1,215 @@
++package com.v2ray.ang.ui.main
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.focusable
++import androidx.compose.foundation.gestures.scrollBy
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.BoxWithConstraints
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.lazy.rememberLazyListState
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.Icon
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
++import androidx.compose.ui.input.rotary.onRotaryScrollEvent
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.TextUnit
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import com.v2ray.ang.R
++import com.v2ray.ang.handler.SettingsManager
++import kotlinx.coroutines.launch
++
++private val On = Color(0xFF2E7D32)
++private val Off = Color(0xFF424242)
++private val RowBg = Color(0xFF1E1E1E)
++private val RowSelected = Color(0xFF1B5E20)
++
++/** Watch main screen: big toggle, status, selected server, one scrollable server list. */
++@Composable
++fun WatchMainScreen(
++    mainViewModel: MainViewModel,
++    onAction: (MainAction) -> Unit,
++    onNavigate: (MainDestination) -> Unit,
++) {
++    val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
++    val groups = uiState.groups
++    val groupId = uiState.selectedGroupId
++    val groupFlow = remember(groupId) { mainViewModel.serverGroupState(groupId) }
++    val rows = groupFlow.collectAsStateWithLifecycle().value.rows
++    val selectedName = remember(uiState.selectedGuid) { mainViewModel.serverRemarks(uiState.selectedGuid) } ?: "—"
++    val listState = rememberLazyListState()
++    val scope = rememberCoroutineScope()
++    val bezelFocus = remember { FocusRequester() }
++    LaunchedEffect(Unit) { bezelFocus.requestFocus() }
++    // Items above the server list: toggle, status, name, proxy, buttons, and the group switcher.
++    val headerCount = if (groups.size > 1) 6 else 5
++
++    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
++        // Round screen: keep content inside the inscribed square-ish area (~15% side inset).
++        val side = maxWidth * 0.15f
++        // Size everything as a share of the screen width so the layout stays proportional at any density.
++        val u = maxWidth / 100
++        val density = LocalDensity.current
++        val ts = { pct: Float -> with(density) { (u * pct).toSp() } }
++        LazyColumn(
++            state = listState,
++            modifier = Modifier
++                .fillMaxSize()
++                // Galaxy Watch rotating bezel / crown arrives as rotary scroll events.
++                .onRotaryScrollEvent {
++                    scope.launch { listState.scrollBy(it.verticalScrollPixels) }
++                    true
++                }
++                .focusRequester(bezelFocus)
++                .focusable(),
++            horizontalAlignment = Alignment.CenterHorizontally,
++            verticalArrangement = Arrangement.spacedBy(u * 2),
++            contentPadding = PaddingValues(start = side, end = side, top = maxHeight * 0.08f, bottom = maxHeight * 0.3f),
++        ) {
++            item {
++                val toggleLabel = stringResource(
++                    if (uiState.isRunning) R.string.toast_services_stop else R.string.tasker_start_service
++                )
++                Box(
++                    contentAlignment = Alignment.Center,
++                    modifier = Modifier
++                        .size(u * 20)
++                        .clip(CircleShape)
++                        .background(if (uiState.isRunning) On else Off)
++                        .clickable { onAction(MainAction.ToggleService) }
++                        .semantics(mergeDescendants = true) { contentDescription = toggleLabel },
++                ) {
++                    Icon(
++                        painterResource(if (uiState.isRunning) R.drawable.ic_stop_24dp else R.drawable.ic_play_24dp),
++                        contentDescription = null, tint = Color.White, modifier = Modifier.size(u * 9),
++                    )
++                }
++            }
++            item {
++                Text(
++                    mainViewModel.formatStatus(uiState.status),
++                    color = Color.LightGray, fontSize = ts(4.5f), textAlign = TextAlign.Center,
++                    maxLines = 2, overflow = TextOverflow.Ellipsis,
++                    modifier = Modifier.clickable { onAction(MainAction.TestCurrentServer) },
++                )
++            }
++            item {
++                Text(
++                    selectedName, color = Color.White, fontSize = ts(5.5f), fontWeight = FontWeight.Medium,
++                    textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
++                    modifier = Modifier.clickable {
++                        val index = rows.indexOfFirst { it.guid == uiState.selectedGuid }
++                        if (index >= 0) scope.launch { listState.animateScrollToItem(headerCount + index) }
++                    },
++                )
++            }
++            item {
++                Text(
++                    "proxy 127.0.0.1:${SettingsManager.getSocksPort()}",
++                    color = Color.Gray, fontSize = ts(3.8f), textAlign = TextAlign.Center,
++                )
++            }
++            item {
++                Row(horizontalArrangement = Arrangement.spacedBy(u * 3)) {
++                    RoundButton("↻", stringResource(R.string.title_sub_update), u * 14, ts(6.5f)) { onAction(MainAction.UpdateSubscriptions) }
++                    RoundButton("⏱", stringResource(R.string.title_real_ping_all_server), u * 14, ts(6.5f)) { onAction(MainAction.TestRealAllServers) }
++                    RoundButton("⚙", stringResource(R.string.title_settings), u * 14, ts(6.5f)) { onNavigate(MainDestination.Settings) }
++                }
++            }
++            if (groups.size > 1) {
++                item {
++                    val idx = groups.indexOfFirst { it.id == groupId }.coerceAtLeast(0)
++                    Chip("◀ ${groups[idx].remarks} ▶", groups[idx].remarks, u * 12, ts(4.8f)) {
++                        onAction(MainAction.SelectGroup(groups[(idx + 1) % groups.size].id))
++                    }
++                }
++            }
++            items(rows, key = { it.guid }) { row ->
++                val selected = row.guid == uiState.selectedGuid
++                Row(
++                    verticalAlignment = Alignment.CenterVertically,
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .heightIn(min = u * 13)
++                        .clip(RoundedCornerShape(u * 6))
++                        .background(if (selected) RowSelected else RowBg)
++                        .clickable { onAction(MainAction.SelectServer(row.guid)) }
++                        .padding(horizontal = u * 4, vertical = u * 2),
++                ) {
++                    Text(
++                        row.remarks, color = Color.White, fontSize = ts(5f), maxLines = 1,
++                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
++                    )
++                    if (row.testDelayMillis != 0L) {
++                        Text(
++                            if (row.testDelayMillis > 0) "${row.testDelayMillis}ms" else "✕",
++                            color = if (row.testDelayMillis > 0) Color(0xFF81C784) else Color(0xFFE57373),
++                            fontSize = ts(4f), modifier = Modifier.padding(start = u * 2),
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
++
++@Composable
++private fun Chip(label: String, description: String, height: Dp, fontSize: TextUnit, onClick: () -> Unit) {
++    Box(
++        contentAlignment = Alignment.Center,
++        modifier = Modifier
++            .heightIn(min = height)
++            .clip(RoundedCornerShape(50))
++            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
++            .clickable(onClick = onClick)
++            .semantics { contentDescription = description }
++            .padding(horizontal = height / 2),
++    ) {
++        Text(label, color = Color.White, fontSize = fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
++    }
++}
++
++@Composable
++private fun RoundButton(label: String, description: String, size: Dp, fontSize: TextUnit, onClick: () -> Unit) {
++    Box(
++        contentAlignment = Alignment.Center,
++        modifier = Modifier
++            .size(size)
++            .clip(CircleShape)
++            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
++            .clickable(onClick = onClick)
++            .semantics { contentDescription = description },
++    ) {
++        Text(label, color = Color.White, fontSize = fontSize)
++    }
++}
+diff --git a/V2rayNG/settings.gradle.kts b/V2rayNG/settings.gradle.kts
+index 7ac30b3..088bc6b 100644
+--- a/V2rayNG/settings.gradle.kts
++++ b/V2rayNG/settings.gradle.kts
+@@ -1,5 +1,13 @@
+ pluginManagement {
+     repositories {
++        maven {
++            url = uri("https://maven.aliyun.com/repository/google")
++            content {
++                includeGroupByRegex("com\\.android.*")
++                includeGroupByRegex("com\\.google.*")
++                includeGroupByRegex("androidx.*")
++            }
++        }
+         google {
+             content {
+                 includeGroupByRegex("com\\.android.*")
+@@ -14,6 +22,15 @@ pluginManagement {
+ dependencyResolutionManagement {
+     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+     repositories {
++        // google() is region-blocked here; Aliyun mirrors it
++        maven {
++            url = uri("https://maven.aliyun.com/repository/google")
++            content {
++                includeGroupByRegex("com\\.android.*")
++                includeGroupByRegex("com\\.google.*")
++                includeGroupByRegex("androidx.*")
++            }
++        }
+         google()
+         mavenCentral()
+         maven { url = uri("https://jitpack.io") }
