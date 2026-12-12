@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">ISAC</string>
+    <string name="settings">ISAC settings</string>
+    <string name="tile_label">ISAC status</string>
+</resources>

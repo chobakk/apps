@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+# Voice clips are private: never commit them
+voice/
+*.mp3
+*.ogg
+*.wav
