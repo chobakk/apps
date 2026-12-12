@@ -97,6 +97,9 @@ class IsacListenerService : NotificationListenerService() {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
         } catch (_: Exception) { "" }
 
+        val logged = listOf(appLabel, title).filter { !it.isNullOrBlank() }.distinct().joinToString(". ")
+        if (logged.isNotBlank()) Isac.prefs(ctx).edit().putString(Isac.P_LAST, logged).apply()
+
         // Respect Do Not Disturb: haptics only.
         val quiet = currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
         if (isCall) {

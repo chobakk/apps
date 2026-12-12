@@ -136,7 +136,7 @@ class MainActivity : Activity(), Commands.Ui {
         ring.status = "SCANNING"
         ring.message = ""
         Haptics.scan(this)
-        voice.tone("info")
+        if (voice.hasClip("scan_start")) voice.say("scan_start") else voice.tone("info")
         val started = System.currentTimeMillis()
         Vitals.readHeartRate(this, 9_000) { bpm ->
             val wait = (2_200 - (System.currentTimeMillis() - started)).coerceAtLeast(0)

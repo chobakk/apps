@@ -27,6 +27,7 @@ object Isac {
     const val P_GREET = "greet_on_boot"
     const val P_PITCH = "tts_pitch"
     const val P_RATE = "tts_rate"
+    const val P_LAST = "last_transmission"
 
     fun prefs(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences("isac", Context.MODE_PRIVATE)

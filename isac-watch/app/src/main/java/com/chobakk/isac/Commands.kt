@@ -40,11 +40,10 @@ class Commands(private val ctx: Context, private val ui: Ui) {
             s.startsWith("open ") || s.startsWith("launch ") || s.startsWith("start ") || s.startsWith("run ") -> open(s)
             has(s, "quiet", "silent", "mute", "voice off", "stop talking") -> voiceOff()
             has(s, "unmute", "voice on", "speak again", "talk to me") -> voiceOn()
-            has(s, "who are you", "identify", "your name") -> answer(
-                "ISAC. Intelligent System Analytic Computer. Assigned to this agent."
-            )
+            has(s, "who are you", "identify", "your name") -> reply("identify")
+            has(s, "echo", "replay", "repeat", "last message", "last notification") -> echo()
             has(s, "help", "what can you do", "commands") -> answer(
-                "Commands: scan. time. date. battery. heart rate. timer. alarm. open app. quiet mode."
+                "Commands: scan. time. date. battery. heart rate. timer. alarm. open app. echo. quiet mode."
             )
             has(s, "thank") -> answer("Acknowledged.")
             else -> {
@@ -167,6 +166,12 @@ class Commands(private val ctx: Context, private val ui: Ui) {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (launch(i)) reply("affirmative", "Opening ${best.second}.")
         else answer("Unable to open ${best.second}.")
+    }
+
+    private fun echo() {
+        val last = Isac.prefs(ctx).getString(Isac.P_LAST, null)
+        if (last.isNullOrBlank()) { answer("No transmissions logged."); return }
+        reply("echo", last)
     }
 
     private fun voiceOff() {

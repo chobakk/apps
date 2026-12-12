@@ -27,6 +27,8 @@ class Voice private constructor(private val ctx: Context) : TextToSpeech.OnInitL
         fun get(ctx: Context): Voice =
             instance ?: synchronized(this) { instance ?: Voice(ctx.applicationContext).also { instance = it } }
 
+        const val MAX_CLIP_MS = 9_000L
+
         val EXTENSIONS = listOf("ogg", "mp3", "wav", "m4a", "opus", "aac")
 
         /** Event keys with the default spoken line. Clip file names use these keys. */
@@ -36,6 +38,8 @@ class Voice private constructor(private val ctx: Context) : TextToSpeech.OnInitL
             "affirmative" to "Affirmative.",
             "unknown" to "Command not recognized.",
             "scan_start" to "",
+            "identify" to "ISAC. Intelligent System Analytic Computer. Assigned to this agent.",
+            "echo" to "Replaying last transmission.",
             "scan_complete" to "Scan complete.",
             "message" to "Incoming transmission.",
             "call" to "Incoming call.",
@@ -111,6 +115,8 @@ class Voice private constructor(private val ctx: Context) : TextToSpeech.OnInitL
         }
     }
 
+    fun hasClip(key: String): Boolean = clipsFor(key).isNotEmpty()
+
     fun clipCount(): Int = voiceDir().listFiles()?.count { it.extension.lowercase() in EXTENSIONS } ?: 0
 
     /**
@@ -154,6 +160,13 @@ class Voice private constructor(private val ctx: Context) : TextToSpeech.OnInitL
                 prepare()
                 start()
             }
+            val p = player
+            main.postDelayed({
+                if (player === p && p != null) {
+                    try { p.stop() } catch (_: Exception) { }
+                    p.release(); player = null; then()
+                }
+            }, MAX_CLIP_MS)
         } catch (e: Exception) {
             Log.w(TAG, "Clip failed: $file", e)
             then()
