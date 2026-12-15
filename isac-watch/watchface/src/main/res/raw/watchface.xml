@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ISAC agent watch face. Original design: segmented amber ring = battery, inner arc = steps goal. -->
+<WatchFace width="450" height="450">
+  <Metadata key="CLOCK_TYPE" value="DIGITAL" />
+  <Metadata key="PREVIEW_TIME" value="10:08:32" />
+  <Scene backgroundColor="#ff000000">
+
+    <!-- Outer ring track: 4 dim segments -->
+    <PartDraw x="0" y="0" width="450" height="450">
+      <Arc centerX="225" centerY="225" width="426" height="426" startAngle="2" endAngle="88">
+        <Stroke color="#40FF8A00" thickness="14" cap="BUTT" />
+      </Arc>
+      <Arc centerX="225" centerY="225" width="426" height="426" startAngle="92" endAngle="178">
+        <Stroke color="#40FF8A00" thickness="14" cap="BUTT" />
+      </Arc>
+      <Arc centerX="225" centerY="225" width="426" height="426" startAngle="182" endAngle="268">
+        <Stroke color="#40FF8A00" thickness="14" cap="BUTT" />
+      </Arc>
+      <Arc centerX="225" centerY="225" width="426" height="426" startAngle="272" endAngle="358">
+        <Stroke color="#40FF8A00" thickness="14" cap="BUTT" />
+      </Arc>
+      <Variant mode="AMBIENT" target="alpha" value="0" />
+    </PartDraw>
+
+    <!-- Battery fill: amber normally, red at 15% or less -->
+    <Condition>
+      <Expressions>
+        <Expression name="low"><![CDATA[[BATTERY_PERCENT] <= 15]]></Expression>
+      </Expressions>
+      <Compare expression="low">
+        <PartDraw x="0" y="0" width="450" height="450">
+          <Arc centerX="225" centerY="225" width="426" height="426" startAngle="0" endAngle="360">
+            <Transform target="endAngle" value="[BATTERY_PERCENT] * 3.6" />
+            <Stroke color="#FFFF2A2A" thickness="14" cap="BUTT" />
+          </Arc>
+        </PartDraw>
+      </Compare>
+      <Default>
+        <PartDraw x="0" y="0" width="450" height="450">
+          <Arc centerX="225" centerY="225" width="426" height="426" startAngle="0" endAngle="360">
+            <Transform target="endAngle" value="[BATTERY_PERCENT] * 3.6" />
+            <Stroke color="#FFFF8A00" thickness="14" cap="BUTT" />
+          </Arc>
+          <Variant mode="AMBIENT" target="alpha" value="90" />
+        </PartDraw>
+      </Default>
+    </Condition>
+
+    <!-- Segment gaps cut over the fill so the ring stays segmented -->
+    <PartDraw x="0" y="0" width="450" height="450">
+      <Arc centerX="225" centerY="225" width="426" height="426" startAngle="-2" endAngle="2">
+        <Stroke color="#FF000000" thickness="16" cap="BUTT" />
+      </Arc>
+      <Arc centerX="225" centerY="225" width="426" height="426" startAngle="88" endAngle="92">
+        <Stroke color="#FF000000" thickness="16" cap="BUTT" />
+      </Arc>
+      <Arc centerX="225" centerY="225" width="426" height="426" startAngle="178" endAngle="182">
+        <Stroke color="#FF000000" thickness="16" cap="BUTT" />
+      </Arc>
+      <Arc centerX="225" centerY="225" width="426" height="426" startAngle="268" endAngle="272">
+        <Stroke color="#FF000000" thickness="16" cap="BUTT" />
+      </Arc>
+    </PartDraw>
+
+    <!-- Inner scanner ring and steps progress -->
+    <PartDraw x="0" y="0" width="450" height="450">
+      <Ellipse x="70" y="70" width="310" height="310">
+        <Stroke color="#55FF8A00" thickness="3" />
+      </Ellipse>
+      <Arc centerX="225" centerY="225" width="310" height="310" startAngle="0" endAngle="360">
+        <Transform target="endAngle" value="clamp([STEP_PERCENT], 0, 100) * 3.6" />
+        <Stroke color="#FFFF8A00" thickness="7" cap="ROUND" />
+      </Arc>
+      <Variant mode="AMBIENT" target="alpha" value="0" />
+    </PartDraw>
+
+    <!-- Rotating scanner blip, tied to seconds -->
+    <PartDraw x="0" y="0" width="450" height="450" pivotX="0.5" pivotY="0.5">
+      <Arc centerX="225" centerY="225" width="350" height="350" startAngle="0" endAngle="18">
+        <Stroke color="#CCFF8A00" thickness="4" cap="ROUND" />
+      </Arc>
+      <Transform target="angle" value="[SECOND] * 6" />
+      <Variant mode="AMBIENT" target="alpha" value="0" />
+    </PartDraw>
+
+    <!-- Header -->
+    <PartText x="125" y="92" width="200" height="34">
+      <Text align="CENTER">
+        <Font family="SYNC_TO_DEVICE" size="26" color="#FFFF8A00" weight="BOLD">ISAC</Font>
+      </Text>
+    </PartText>
+
+    <!-- Vitals row: heart rate and battery -->
+    <PartText x="95" y="128" width="260" height="30">
+      <Text align="CENTER">
+        <Font family="SYNC_TO_DEVICE" size="22" color="#B0FF8A00">
+          <Template>HR %s   PWR %s%%<Parameter expression="[HEART_RATE]" /><Parameter expression="[BATTERY_PERCENT]" /></Template>
+        </Font>
+      </Text>
+      <Variant mode="AMBIENT" target="alpha" value="0" />
+    </PartText>
+
+    <!-- Time -->
+    <DigitalClock x="45" y="160" width="360" height="120">
+      <TimeText format="hh:mm" hourFormat="SYNC_TO_DEVICE" align="CENTER" x="0" y="0" width="360" height="120">
+        <Font family="SYNC_TO_DEVICE" size="110" color="#FFFF8A00" weight="LIGHT" />
+      </TimeText>
+    </DigitalClock>
+
+    <!-- Status and date -->
+    <PartText x="95" y="282" width="260" height="30">
+      <Text align="CENTER">
+        <Font family="SYNC_TO_DEVICE" size="22" color="#FFFF8A00" weight="BOLD">
+          <Template>%s %s<Parameter expression="[DAY_OF_WEEK_S]" /><Parameter expression="[DAY]" /></Template>
+        </Font>
+      </Text>
+    </PartText>
+    <PartText x="95" y="316" width="260" height="28">
+      <Text align="CENTER">
+        <Font family="SYNC_TO_DEVICE" size="20" color="#B0FF8A00">
+          <Template>STEPS %s<Parameter expression="[STEP_COUNT]" /></Template>
+        </Font>
+      </Text>
+      <Variant mode="AMBIENT" target="alpha" value="0" />
+    </PartText>
+  </Scene>
+</WatchFace>
