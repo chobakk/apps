@@ -11,11 +11,9 @@ vpk() { dotnet tool exec --yes "vpk@$(sed -n 's/.*"Velopack" Version="\(.*\)".*/
 rm -rf out
 # Loose files instead of the single .exe: an update then downloads only what changed.
 dotnet publish App -c Release -r win-x64 -p:PublishSingleFile=false -p:Version="$1" -o out
-if [[ -n ${RELEASE_TOKEN:-} ]]; then
-  rm -rf Releases
-  # The previous version, to build the small update from. The first release has none.
-  vpk download github --repoUrl "$repository" --token "$RELEASE_TOKEN"
-fi
+rm -rf Releases
+# The previous version, to build the small update from. Packing then also refuses a version that is not higher.
+vpk download github --repoUrl "$repository" ${RELEASE_TOKEN:+--token "$RELEASE_TOKEN"}
 # The id must never be "ContractorApp": that folder in LocalAppData holds the user's reports, and uninstalling deletes the id's folder.
 vpk pack --packId ContractorApp.Desktop --packTitle "Contractor App" --packAuthors "Contractor App" --packVersion "$1" --packDir out --mainExe ContractorApp.exe --icon App/app.ico --runtime win-x64 --outputDir Releases
 if [[ -n ${RELEASE_TOKEN:-} ]]; then

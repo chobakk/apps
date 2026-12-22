@@ -72,7 +72,9 @@ The installed app looks for a newer version at every start, downloads it in the 
 RELEASE_TOKEN=... ./release.sh 1.2.0       # also publishes to the release repository
 ```
 
-The GitHub workflow **Release contractor app** runs the tests and then this script; it needs the secret `RELEASE_TOKEN` in this repository, and GitHub shows its Run button only once the file is on `main`. Without the workflow, the script runs on Linux or macOS with the .NET 10 SDK and `zstd`. The token needs write access to the contents of the release repository only. That repository holds installers and never source code. People install once with `ContractorApp.Desktop-win-Setup.exe`, without administrator rights; a bare `ContractorApp.exe` does not update itself.
+To publish from any phone or browser, open [**Release contractor app**](https://github.com/chobakk/apps/actions/workflows/release-contractor-app.yml), press **Run workflow** and type the new version. It runs all tests that need no real data, also against a throwaway SQL Server, then this script; if anything fails, nothing is published. Untick **Publish** for a trial run. Installed apps update themselves, so a published version cannot be taken back; fix it with a higher one. If a run fails while uploading, a hidden draft may stay in the release repository: delete it, or use the next number.
+
+Publishing needs the secret `RELEASE_TOKEN` in this repository. Without the workflow, the script runs on Linux or macOS with the .NET 10 SDK and `zstd`. The token needs write access to the contents of the release repository only. That repository holds installers and never source code. People install once with `ContractorApp.Desktop-win-Setup.exe`, without administrator rights; a bare `ContractorApp.exe` does not update itself.
 
 The files are not signed with a certificate, so Windows SmartScreen warns at the first install.
 
