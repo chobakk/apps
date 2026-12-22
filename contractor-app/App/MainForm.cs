@@ -1,0 +1,679 @@
+using System.Globalization;
+using ContractorApp.Core;
+using static ContractorApp.App.Ui;
+
+namespace ContractorApp.App;
+
+class MainForm : Form
+{
+    const string Daily = "گزارش روزانه", Printouts = "گزارش‌ها و چاپ";
+    static readonly string[] Weathers = ["آفتابی", "ابری", "بارانی", "برفی", "باد شدید"];
+    static readonly string[] Shifts = ["روز", "شب", "روز و شب", "توقف کار"];
+
+    readonly IReportStore _store;
+    readonly string _source, _user;
+    readonly DateOnly _today = DateOnly.FromDateTime(DateTime.Today);
+    Lookups _lookups = new([], [], [], []);
+    DailyReport _report;
+    List<DaySummary> _days = [];
+    DateOnly _lastDay;
+    bool _dirty, _busy, _refused;
+    int _tab;
+
+    Panel _main = null!, _entry = null!;
+    Label _message = null!, _range = null!;
+    Drawing _state = null!, _figures = null!, _checks = null!;
+    ProgressBar _progress = null!;
+    ActionButton _save = null!, _undo = null!, _newer = null!, _date = null!;
+    TabButton[] _tabs = [];
+    Field _number = null!;
+    DayList _list = null!;
+    Form _calendar = null!;
+    EntryGrid? _grid;
+    string _module = Daily;
+    RegisterPage? _page;
+    Control _side = null!;
+
+    public MainForm(IReportStore store, string source, string user)
+    {
+        (_store, _source, _user, _lastDay, _report) = (store, source, user, _today, new DailyReport { ReportDate = _today });
+        Text = "سامانه پیمانکاران";
+        (RightToLeft, Font, StartPosition) = (RightToLeft.Yes, Body, FormStartPosition.CenterScreen);
+        var screen = Screen.PrimaryScreen!.WorkingArea.Size;
+        Size = new Size(Math.Min(S(1400), screen.Width), Math.Min(S(880), screen.Height));
+        MinimumSize = new Size(Math.Min(S(1180), screen.Width), Math.Min(S(680), screen.Height));
+        Render();
+        Shown += async (_, _) => await Open(_today);
+        FormClosing += (_, e) => e.Cancel = _busy || !MayLeave();
+    }
+
+    /// <summary>A contractor signed in to the web service.</summary>
+    bool Online => !_lookups.Office && _store is not LocalStore;
+
+    // ---- data ----
+
+    async Task Open(DateOnly date)
+    {
+        if (_busy) return;
+        if (!MayDiscard())
+        {
+            _list.Select(_report.ReportDate);
+            return;
+        }
+        await Busy(async () =>
+        {
+            if (_lookups.JobTitles.Count == 0)
+            {
+                _lookups = await _store.GetLookups();
+                ShowSide();
+            }
+            if (_days.Count == 0) await LoadDays();
+            var report = await _store.Get(date);
+            FillLines(report);
+            (_report, _dirty) = (report, false);
+            ShowReport();
+        });
+        // After a failed load the list must point at the report that is still on screen.
+        _list.Select(_report.ReportDate);
+    }
+
+    void FillLines(DailyReport report)
+    {
+        // In the office the contractors' lines come after the office's own ones, which are the lines to fill in.
+        var people = report.ManPower.ToLookup(m => _lookups.Office && m.SubContractor != "");
+        var machines = report.Machinery.ToLookup(m => _lookups.Office && m.SubContractor != "");
+        report.ManPower = Rules.Fill([.. people[false]], _lookups.JobTitles.Select(j => j.Id), m => m.JobId, id => new ManPower { JobId = id }).Concat(people[true].OrderBy(m => m.SubContractor)).ToList();
+        report.Machinery = Rules.Fill([.. machines[false]], _lookups.Machines.Select(m => m.Id), m => m.MachinId, id => new Machinery { MachinId = id }).Concat(machines[true].OrderBy(m => m.SubContractor)).ToList();
+    }
+
+    async Task LoadDays() => _days = await _store.GetDays(_lastDay.AddDays(1 - DayList.Length), _lastDay);
+
+    async Task MoveDays(DateOnly last)
+    {
+        if (_busy) return;
+        await Busy(async () =>
+        {
+            var days = await _store.GetDays(last.AddDays(1 - DayList.Length), last);
+            (_days, _lastDay) = (days, last);
+            FillDays();
+        });
+    }
+
+    async Task Save()
+    {
+        if (_busy) return;
+        _grid?.EndEdit();
+        // The click on save itself makes the grid read the last typed value; if that was refused the user must see it first.
+        if (_refused)
+        {
+            _refused = false;
+            return;
+        }
+        var report = new DailyReport
+        {
+            ReportDate = _report.ReportDate, ReportNo = _report.ReportNo.Trim(), Version = _report.Version, Weather = _report.Weather,
+            Narratives = _report.Narratives, Comments = _report.Comments,
+            ManPower = _report.ManPower.FindAll(m => m.Id > 0 || m.Present() + m.Resting() > 0),
+            Machinery = _report.Machinery.FindAll(m => m.Id > 0 || m.DayQty + m.NightQty + m.IdleQty + m.RepairQty > 0),
+        };
+        _number.Invalid = report.ReportNo == "";
+        if (Rules.Validate(report) is { Count: > 0 } errors)
+        {
+            ShowMessage(string.Join(" ", errors.Take(3)) + (errors.Count > 3 ? Shamsi.Digits($" و {errors.Count - 3} مورد دیگر.") : ""));
+            return;
+        }
+        await Busy(async () =>
+        {
+            var saved = await _store.Save(report);
+            FillLines(saved);
+            (_report, _dirty) = (saved, false);
+            ShowReport();
+            // Kept local: a failed refresh of the list must not look like a failed save.
+            _days.RemoveAll(d => d.ReportDate == report.ReportDate);
+            _days.Add(new DaySummary(report.ReportDate, report.ReportNo, report.ManPower.Sum(m => m.Present())));
+            FillDays();
+        });
+    }
+
+    async Task Busy(Func<Task> work)
+    {
+        _busy = true;
+        _main.Enabled = false;
+        _progress.Visible = true;
+        ShowMessage("");
+        try { await work(); }
+        catch (StoreException e) { ShowMessage(e.Message); }
+        finally
+        {
+            _busy = _progress.Visible = false;
+            _main.Enabled = true;
+        }
+    }
+
+    bool MayDiscard()
+    {
+        _grid?.EndEdit();
+        return !_dirty || Confirm(this, "تغییرات این روز ذخیره نشده است. بدون ذخیره ادامه می‌دهید؟");
+    }
+
+    bool MayLeave() => _page?.MayDiscard() ?? MayDiscard();
+
+    async void Switch(string module)
+    {
+        if (module == _module) return;
+        if (_busy || !MayLeave())
+        {
+            ShowSide();
+            return;
+        }
+        (_module, _dirty) = (module, false);
+        Render();
+        if (module == Daily) await Open(_report.ReportDate);
+    }
+
+    async Task Import()
+    {
+        if (_busy || !MayDiscard()) return;
+        _dirty = false;
+        if (!ExchangeFiles.Import(this, _store)) return;
+        (_lookups, _days) = (new([], [], [], []), []);
+        await Open(_report.ReportDate);
+    }
+
+    void PrintReport()
+    {
+        _grid?.EndEdit();
+        try { PrintFile.Open(Core.Print.Report(_report, _lookups, PrintFile.Font())); }
+        catch (StoreException e) { ShowMessage(e.Message); }
+    }
+
+    void Export()
+    {
+        using var form = new ExportForm(_store, Settings.Current.Contractor, _lookups);
+        form.ShowDialog(this);
+        Settings.Current.Contractor = form.Contractor;
+        Settings.Current.Save();
+    }
+
+    void Touch()
+    {
+        _dirty = true;
+        ShowMessage("");
+        UpdateFigures();
+    }
+
+    void ShowMessage(string text)
+    {
+        _refused = false;
+        _message.Text = text;
+        _message.Visible = text != "";
+    }
+
+    /// <summary>What a report needs before it counts as sent. Notes stay optional.</summary>
+    (string Text, bool Done, bool Needed)[] Checks() =>
+    [
+        ("وضعیت جوی انتخاب شد", _report.Weather.SiteStatus != "", true),
+        ("حداقل یک فعالیت با مقدار", _report.Narratives.Any(n => n.Qty > 0), true),
+        ("نیروی انسانی ثبت شد", _report.ManPower.Any(m => m.Present() > 0), true),
+        .. Online ? Array.Empty<(string, bool, bool)>() : [("یادداشت (اختیاری)", _report.Comments is not { Client: "", Contractor: "", Hse: "" }, false)],
+    ];
+
+    void UpdateFigures()
+    {
+        _save.Enabled = _undo.Enabled = _dirty;
+        foreach (var (tab, count) in _tabs.Zip([_report.Narratives.Count, _report.ManPower.Sum(m => m.Present()), _report.Machinery.Sum(m => m.DayQty + m.NightQty)])) tab.SetCount(Shamsi.Digits($"({count})"));
+        foreach (var drawing in new[] { _state, _figures, _checks }) drawing.Invalidate();
+    }
+
+    // ---- screen ----
+
+    /// <summary>Builds the whole window from the current state; also used to switch theme.</summary>
+    void Render()
+    {
+        SuspendLayout();
+        foreach (var old in Controls.Cast<Control>().ToList()) old.Dispose();
+        _calendar?.Dispose();
+        (BackColor, ForeColor, FormCaptionBackColor, _page) = (Chrome, Ink, Nav, null);
+        FormCaptionTextColor = NavInk;
+        // Docking runs from the last added control to the first, so the filling one goes in first.
+        if (_module == Daily) Controls.Add(_main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), S(14), S(24), S(20)) });
+        else Controls.Add(_module == Printouts ? new ReportsPage(_store, _lookups) : _page = new RegisterPage(_store, _module, _lookups));
+        Controls.Add(_side = SideBar());
+        if (_module == Daily)
+        {
+            Calendar();
+            ShowReport();
+        }
+        ResumeLayout(true);
+    }
+
+    void ShowSide()
+    {
+        _side.Dispose();
+        Controls.Add(_side = SideBar());
+    }
+
+    void ShowReport()
+    {
+        _main.SuspendLayout();
+        foreach (var old in _main.Controls.Cast<Control>().ToList()) old.Dispose();
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(4), S(2), S(12)) };
+        card.Controls.Add(_entry = new Panel { Dock = DockStyle.Fill });
+        card.Controls.Add(TabStrip());
+        var conditions = new Panel { Dock = DockStyle.Top, Height = S(142), Padding = new Padding(0, 0, 0, S(14)) };
+        conditions.Controls.Add(WeatherCard());
+        conditions.Controls.Add(new Panel { Dock = DockStyle.Left, Width = S(14) });
+        conditions.Controls.Add(CheckCard());
+        _main.Controls.Add(card);
+        _main.Controls.Add(conditions);
+        _main.Controls.Add(_figures = new Drawing(DrawFigures) { Dock = DockStyle.Top, Height = S(104) });
+        _main.Controls.Add(_message = new Label { Dock = DockStyle.Top, Height = S(36), Visible = false, BackColor = BadPage, ForeColor = Bad, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(12), 0, S(12), 0), AutoEllipsis = true });
+        _main.Controls.Add(Header());
+        _main.Controls.Add(_progress = new ProgressBar { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false });
+        ShowTab();
+        UpdateFigures();
+        FillDays();
+        _main.ResumeLayout(true);
+    }
+
+    Control SideBar()
+    {
+        var side = new Panel { Dock = DockStyle.Right, Width = S(224), BackColor = Nav, Padding = new Padding(S(16), S(20), S(16), S(16)) };
+        var modules = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        foreach (var name in Registers.All.Where(r => _lookups.Office || r.Open).Select(r => r.Module).Distinct().Prepend(Daily).Append(Printouts))
+        {
+            var module = new NavButton(name) { Checked = name == _module, Size = new Size(S(192), S(42)) };
+            module.CheckedChanged += (_, _) => { if (module.Checked) BeginInvoke(() => Switch(name)); };
+            modules.Controls.Add(module);
+        }
+
+        var user = new Card { Dock = DockStyle.Bottom, Height = S(_store is IAccount ? 148 : 114), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = NavHigh };
+        void Action(string text, Action click)
+        {
+            var label = new NavLink { Text = text, Size = new Size(S(172), S(30)) };
+            label.Click += (_, _) => click();
+            actions.Controls.Add(label);
+        }
+        Action(Ui.Dark ? "پوسته روشن" : "پوسته تیره", () => BeginInvoke(() => SwitchTheme(!Ui.Dark)));
+        if (_store is IAccount account) Action("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) Reopen(); });
+        user.Controls.Add(actions);
+        user.Controls.Add(new Drawing((g, r) =>
+        {
+            Ui.Text(g, _user, Bold, r with { Height = S(24) }, NavInk, TextFormatFlags.Right);
+            Ui.Text(g, _source, Small, new Rectangle(r.X, S(24), r.Width - S(16), S(20)), NavMute, TextFormatFlags.Right);
+            using var dot = new SolidBrush(Color.FromArgb(0x5C, 0xC2, 0x7E));
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.FillEllipse(dot, r.Right - S(10), S(31), S(7), S(7));
+        }) { Dock = DockStyle.Top, Height = S(50), AccessibleName = $"{_user}، {_source}" });
+
+        side.Controls.Add(modules);
+        side.Controls.Add(user);
+        side.Controls.Add(new Drawing((g, r) =>
+        {
+            DrawLogo(g, new Rectangle(r.Right - S(40), 0, S(40), S(40)));
+            Ui.Text(g, "سامانه پیمانکاران", Bold, new Rectangle(0, 0, r.Width - S(50), S(40)), NavInk, TextFormatFlags.Right);
+        }) { Dock = DockStyle.Top, Height = S(66), AccessibleName = "سامانه پیمانکاران" });
+        return side;
+    }
+
+    /// <summary>The old password no longer opens connections, so the program starts again at the login screen.</summary>
+    void Reopen()
+    {
+        _dirty = false;
+        Application.Restart();
+    }
+
+    void SwitchTheme(bool dark)
+    {
+        // A register is loaded again, so its unsaved rows would be lost.
+        if (_page?.MayDiscard() == false) return;
+        _grid?.EndEdit();
+        SetTheme(dark);
+        Application.SetColorMode(dark ? SystemColorMode.Dark : SystemColorMode.Classic);
+        Render();
+        _main.Enabled = !_busy;
+    }
+
+    // ---- the day ----
+
+    /// <summary>The last thirty days, opened from the date in the header.</summary>
+    void Calendar()
+    {
+        _calendar = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, KeyPreview = true, AccessibleName = "انتخاب روز",
+            Size = new Size(S(360), S(420)), BackColor = Edge, ForeColor = Ink, Font = Body, RightToLeft = RightToLeft.Yes, Padding = new Padding(1),
+        };
+        _calendar.Deactivate += (_, _) => _calendar.Hide();
+        _calendar.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) _calendar.Hide(); };
+        var top = new Panel { Dock = DockStyle.Top, Height = S(48), BackColor = Page, Padding = new Padding(S(6), S(6), S(12), S(6)) };
+        top.Controls.Add(_range = new Label { Dock = DockStyle.Fill, Font = Bold, TextAlign = ContentAlignment.MiddleLeft });
+        var older = new ActionButton("قبل", Look.Quiet) { AccessibleName = "۳۰ روز قبل", Dock = DockStyle.Left };
+        _newer = new ActionButton("بعد", Look.Quiet) { AccessibleName = "۳۰ روز بعد", Dock = DockStyle.Left };
+        older.Click += async (_, _) => await MoveDays(_lastDay.AddDays(-DayList.Length));
+        _newer.Click += async (_, _) => await MoveDays(_lastDay.AddDays(DayList.Length));
+        top.Controls.AddRange([older, _newer]);
+        _list = new DayList();
+        _list.Picked += async day =>
+        {
+            _calendar.Hide();
+            if (day != _report.ReportDate) await Open(day);
+        };
+        _calendar.Controls.AddRange([_list, top]);
+    }
+
+    void FillDays()
+    {
+        _range.Text = $"{Shamsi.DayMonth(_lastDay.AddDays(1 - DayList.Length))} تا {Shamsi.DayMonth(_lastDay)}";
+        _newer.Enabled = _lastDay < _today;
+        _list.Fill(_lastDay, _days, _report.ReportDate);
+    }
+
+    Control Header()
+    {
+        var header = new Panel { Dock = DockStyle.Top, Height = S(92) };
+        var top = new Panel { Dock = DockStyle.Top, Height = S(48), Padding = new Padding(0, S(4), 0, S(4)) };
+        var below = new Panel { Dock = DockStyle.Top, Height = S(36) };
+        var title = _report.ReportNo == "" ? Daily : $"{Daily} شماره {_report.ReportNo}";
+
+        _save = new ActionButton(Online ? "ارسال گزارش" : "ذخیره گزارش", Look.Primary) { Dock = DockStyle.Left };
+        _save.Click += async (_, _) => await Save();
+        _state = new Drawing((g, r) =>
+        {
+            var complete = Checks().All(c => c.Done || !c.Needed);
+            var (text, fill, ink) = _dirty ? ("ذخیره نشده", WarmPage, Warm) : _report.Version == 0 ? ("پیش‌نویس", Head, Mute) : complete ? ("ثبت‌شده و کامل", GoodPage, Good) : ("ثبت‌شده، ناقص", WarmPage, Warm);
+            Box(g, new Rectangle(S(8), S(5), r.Width - S(16), S(30)), fill, fill, 30);
+            Ui.Text(g, text, Bold, new Rectangle(S(8), S(5), r.Width - S(16), S(30)), ink);
+        }) { Dock = DockStyle.Left, Width = S(150) };
+
+        // The middle button shows the date and opens the list of days.
+        _date = new ActionButton(Shamsi.Long(_report.ReportDate)) { Dock = DockStyle.Left, Width = S(200), AccessibleName = "انتخاب روز" };
+        _date.Click += (_, _) =>
+        {
+            if (_busy) return;
+            _calendar.Location = _date.PointToScreen(new Point(0, _date.Height + S(4)));
+            _calendar.Show(this);
+            _list.Focus();
+        };
+        var (before, after) = (new ActionButton("\u203A") { Dock = DockStyle.Left, AccessibleName = "روز قبل" }, new ActionButton("\u2039") { Dock = DockStyle.Left, AccessibleName = "روز بعد" });
+        before.Click += async (_, _) => await Open(_report.ReportDate.AddDays(-1));
+        after.Click += async (_, _) => await Open(_report.ReportDate.AddDays(1));
+
+        top.Controls.Add(new Label { Text = title, Font = Title, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false });
+        foreach (var control in new Control[] { before, Gap(), _date, Gap(), after, _state, _save }) top.Controls.Add(control);
+
+        _undo = new ActionButton("لغو تغییرات", Look.Quiet) { Dock = DockStyle.Left };
+        _undo.Click += async (_, _) => await Open(_report.ReportDate);
+        below.Controls.Add(new Label { Text = _report.ReportDate == _today ? "امروز" : Shamsi.Short(_report.ReportDate), ForeColor = Mute, Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft });
+        foreach (var (text, click) in new (string, Action)[] { ("رفتن به امروز", async () => await Open(_today)), ("چاپ", PrintReport), ("خروجی فایل", Export), ("ورود فایل", async () => await Import()) })
+        {
+            var button = new ActionButton(text, Look.Quiet) { Dock = DockStyle.Left };
+            button.Click += (_, _) => click();
+            below.Controls.Add(button);
+        }
+        below.Controls.Add(_undo);
+        header.Controls.AddRange([below, top]);
+        return header;
+
+        static Panel Gap() => new() { Dock = DockStyle.Left, Width = S(6) };
+    }
+
+    void DrawFigures(Graphics g, Rectangle r)
+    {
+        var direct = _lookups.JobTitles.Where(j => j.Direct).Select(j => j.Id).ToHashSet();
+        var present = _report.ManPower.Sum(m => m.Present());
+        var directPresent = _report.ManPower.Where(m => direct.Contains(m.JobId)).Sum(m => m.Present());
+        var (active, idle, broken) = (_report.Machinery.Sum(m => m.DayQty + m.NightQty), _report.Machinery.Sum(m => m.IdleQty), _report.Machinery.Sum(m => m.RepairQty));
+        var checks = Checks();
+        var done = checks.Count(c => c.Done && c.Needed);
+        var needed = checks.Count(c => c.Needed);
+
+        var (gap, height) = (S(14), r.Height - S(14));
+        var width = (r.Width - 3 * gap) / 4;
+        void Draw(int i, string name, string figure, string note, bool dark = false)
+        {
+            var box = new Rectangle(r.Width - width - i * (width + gap), 0, width, height);
+            Box(g, box, dark ? Nav : Page, dark ? Nav : Line, 26);
+            var text = Rectangle.Inflate(box, -S(16), 0);
+            Ui.Text(g, name, Body, text with { Y = S(8), Height = S(22) }, dark ? NavMute : Mute, TextFormatFlags.Right);
+            Ui.Text(g, Shamsi.Digits(figure), Figure, text with { Y = S(28), Height = S(36) }, dark ? Accent : Ink, TextFormatFlags.Right);
+            if (note != "") Ui.Text(g, Shamsi.Digits(note), Small, text with { Y = S(64), Height = S(20) }, Mute, TextFormatFlags.Right);
+        }
+        Draw(0, "نفرات حاضر", $"{present}", $"مستقیم {directPresent}، غیرمستقیم {present - directPresent}، استراحت {_report.ManPower.Sum(m => m.Resting())}");
+        Draw(1, "ماشین‌آلات فعال", $"{active}", $"آماده به کار {idle}، در تعمیر {broken}");
+        Draw(2, "فعالیت‌های روز", $"{_report.Narratives.Count}", $"با مقدار ثبت‌شده {_report.Narratives.Count(n => n.Qty > 0)}");
+        Draw(3, "تکمیل گزارش", $"{done} از {needed}", "", true);
+        var bar = new Rectangle(S(16), S(72), width - S(32), S(7));
+        Box(g, bar, NavHigh, NavHigh, 7);
+        if (done > 0) Box(g, bar with { X = bar.Right - bar.Width * done / needed, Width = bar.Width * done / needed }, Accent, Accent, 7);
+    }
+
+    Control CheckCard()
+    {
+        var card = new Card { Dock = DockStyle.Left, Width = S(270), Padding = new Padding(S(16), S(10), S(16), S(10)) };
+        card.Controls.Add(_checks = new Drawing((g, r) =>
+        {
+            Ui.Text(g, "آماده ارسال؟", Heading, r with { Height = S(24) }, Ink, TextFormatFlags.Right);
+            foreach (var (i, (text, ok, _)) in Checks().Index())
+            {
+                var (top, circle) = (S(27 + i * 20), new Rectangle(r.Right - S(17), S(29 + i * 20), S(16), S(16)));
+                Box(g, circle, ok ? Good : Page, ok ? Good : Edge, 16);
+                if (ok)
+                {
+                    using var pen = new Pen(Page, S(2));
+                    g.DrawLines(pen, [new(circle.X + S(4), circle.Y + S(8)), new(circle.X + S(7), circle.Y + S(10)), new Point(circle.X + S(11), circle.Y + S(5))]);
+                }
+                Ui.Text(g, text, Small, new Rectangle(r.X, top, r.Width - S(24), S(20)), ok ? Ink : Mute, TextFormatFlags.Right);
+            }
+        }) { Dock = DockStyle.Fill, AccessibleName = "آماده ارسال؟" });
+        return card;
+    }
+
+    Control WeatherCard()
+    {
+        var weather = _report.Weather;
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(16), S(12), S(16), S(8)) };
+        var signs = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(46), WrapContents = false };
+        // A text from the old data that is none of the five signs stays selectable.
+        foreach (var (i, name) in Weathers.Append(weather.SiteStatus).Where(w => w != "").Distinct().Index())
+        {
+            var sign = new WeatherButton(name, i) { Checked = name == weather.SiteStatus };
+            sign.CheckedChanged += (_, _) => { if (sign.Checked) { weather.SiteStatus = name; Touch(); } };
+            signs.Controls.Add(sign);
+        }
+        var fields = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+
+        Field Add(string caption, int width, Control input)
+        {
+            var field = new Field(input) { Size = new Size(S(width), S(36)), Margin = new Padding(0, S(4), S(8), 0) };
+            input.AccessibleName = caption;
+            fields.Controls.Add(new Label { Text = caption, ForeColor = Mute, Size = new Size(TextWidth(caption, Body) + S(10), S(36)), Margin = new Padding(0, S(4), 0, 0), TextAlign = ContentAlignment.MiddleLeft });
+            fields.Controls.Add(field);
+            return field;
+        }
+        void Degrees(string caption, int? value, Action<int?> set)
+        {
+            var box = new TextBox { Text = Shamsi.Digits($"{value}"), MaxLength = 3, BorderStyle = BorderStyle.None, TextAlign = HorizontalAlignment.Center };
+            var field = Add(caption, 52, box);
+            box.TextChanged += (_, _) =>
+            {
+                var ok = int.TryParse(Shamsi.Latin(box.Text), NumberStyles.AllowLeadingSign, null, out var degrees);
+                field.Invalid = !ok && box.Text.Trim() != "";
+                set(ok ? degrees : null);
+                Touch();
+            };
+            // Leaves on screen only what will really be saved.
+            box.Leave += (_, _) => { if (field.Invalid) box.Text = ""; };
+            foreach (var step in new[] { -1, 1 })
+            {
+                var button = new ActionButton(step < 0 ? "\u2212" : "+") { AccessibleName = (step < 0 ? "کاهش " : "افزایش ") + caption, Margin = new Padding(0, S(4), S(step < 0 ? 4 : 12), 0) };
+                button.Click += (_, _) => box.Text = Shamsi.Digits($"{(int.TryParse(Shamsi.Latin(box.Text), NumberStyles.AllowLeadingSign, null, out var now) ? now + step : 0)}");
+                fields.Controls.Add(button);
+                if (step < 0) fields.Controls.SetChildIndex(button, fields.Controls.GetChildIndex(field));
+            }
+            field.Margin = new Padding(0, S(4), S(4), 0);
+        }
+
+        var number = new TextBox { Text = _report.ReportNo, MaxLength = 20, BorderStyle = BorderStyle.None };
+        _number = Add("شماره گزارش", 108, number);
+        number.TextChanged += (_, _) => { _report.ReportNo = number.Text; _number.Invalid = false; Touch(); };
+        var shift = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
+        shift.Items.AddRange(Shifts.Prepend("").Append(weather.WorkShift).Distinct().ToArray());
+        shift.SelectedItem = weather.WorkShift;
+        shift.SelectedIndexChanged += (_, _) => { weather.WorkShift = (string)shift.SelectedItem!; Touch(); };
+        Add("شیفت", 104, shift);
+        Degrees("کمینه", weather.TempMin, v => weather.TempMin = v);
+        Degrees("بیشینه دما", weather.TempMax, v => weather.TempMax = v);
+        card.Controls.AddRange([fields, signs]);
+        // Number and weather belong to the whole day; the first report sets them, later only the office does.
+        card.Enabled = !Online || _report.Version == 0 || _report.ReportNo == "";
+        return card;
+    }
+
+    Control TabStrip()
+    {
+        var strip = Ruled(new Panel { Dock = DockStyle.Top, Height = S(44) + 1, Padding = new Padding(S(12), 0, S(10), 0) }, DockStyle.Bottom);
+        var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false, Padding = new Padding(0, S(4), 0, 0), Visible = _tab == 0 };
+        foreach (var (text, click) in new (string, Action)[] { ("افزودن ردیف", AddActivity), ("حذف ردیف", RemoveActivity) })
+        {
+            var button = new ActionButton(text) { Height = S(32), Margin = new Padding(S(3), 0, S(3), 0) };
+            button.Click += (_, _) => click();
+            actions.Controls.Add(button);
+        }
+        // Contractors who are connected write no notes; the offline file still carries theirs to the office.
+        string[] names = ["فعالیت‌ها", "نیروی انسانی", "ماشین‌آلات", .. Online ? Array.Empty<string>() : ["یادداشت‌ها"]];
+        _tabs = names.Select((name, i) =>
+        {
+            var tab = new TabButton(name) { Checked = i == _tab };
+            tab.CheckedChanged += (_, _) =>
+            {
+                if (!tab.Checked) return;
+                _grid?.EndEdit();
+                (_tab, actions.Visible) = (i, i == 0);
+                ShowTab();
+            };
+            return tab;
+        }).ToArray();
+        tabs.Controls.AddRange(_tabs);
+        strip.Controls.Add(tabs);
+        strip.Controls.Add(actions);
+        return strip;
+    }
+
+    void ShowTab()
+    {
+        foreach (var old in _entry.Controls.Cast<Control>().ToList()) old.Dispose();
+        _grid = _tab switch
+        {
+            0 when _report.Narratives.Count > 0 => Activities(),
+            1 => People(),
+            2 => Machines(),
+            _ => null,
+        };
+        if (_grid != null)
+        {
+            _grid.Edited += Touch;
+            _grid.Rejected += text =>
+            {
+                ShowMessage(text);
+                _refused = true;
+            };
+            // Without this the save button would stay off until the typed cell is left.
+            _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid?.IsCurrentCellDirty == true) _save.Enabled = _undo.Enabled = true; };
+        }
+        _entry.Controls.Add(_grid ?? (_tab == 3 ? Notes() : new Label
+        {
+            Text = "برای این روز فعالیتی ثبت نشده است. با «افزودن ردیف» شروع کنید.",
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute,
+        }));
+    }
+
+    EntryGrid Activities() => EntryGrid.For(_report.Narratives, [
+        Column<Narrative>.Text("وضعیت", 11, n => n.Caption, (n, v) => n.Caption = v, ["شروع", "ادامه", "اتمام", "شروع و اتمام"]),
+        Column<Narrative>.Text("واحد", 11, n => n.Unit, (n, v) => n.Unit = v, _lookups.Units),
+        Column<Narrative>.Text("فعالیت", 15, n => n.Activity, (n, v) => n.Activity = v),
+        Column<Narrative>.Text("شرح", 22, n => n.Description, (n, v) => n.Description = v),
+        Column<Narrative>.Text("تگ", 11, n => n.Tag, (n, v) => n.Tag = v),
+        Column<Narrative>.Text("المان", 13, n => n.Eleman, (n, v) => n.Eleman = v),
+        Column<Narrative>.Text("محور", 9, n => n.Axis, (n, v) => n.Axis = v),
+        new("مقدار", 9, n => Shamsi.Digits(n.Qty.ToString("0.####")), (n, v) =>
+        {
+            if (!decimal.TryParse(v == "" ? "0" : v, NumberStyles.AllowDecimalPoint, null, out var qty) || decimal.Round(qty, 2) != qty) return false;
+            n.Qty = qty;
+            return true;
+        }, Number: true),
+        Column<Narrative>.Text("یکا", 12, n => n.Uom, (n, v) => n.Uom = v, _lookups.Uoms),
+        .. _lookups.Office ? [Column<Narrative>.Text("پیمانکار جزء", 18, n => n.SubContractor, (n, v) => n.SubContractor = v, _lookups.Contractors)] : Array.Empty<Column<Narrative>>()]);
+
+    EntryGrid People()
+    {
+        var jobs = _lookups.JobTitles.ToDictionary(j => j.Id);
+        return EntryGrid.For(_report.ManPower, [
+            new("عنوان شغلی", 17, m => jobs.TryGetValue(m.JobId, out var j) ? j.Name : Shamsi.Digits($"کد {m.JobId}")),
+            new("بخش", 10, m => jobs.TryGetValue(m.JobId, out var j) ? j.Department : ""),
+            new("نوع", 10, m => jobs.TryGetValue(m.JobId, out var j) ? j.Direct ? "مستقیم" : "غیرمستقیم" : "", Tag: m => jobs.TryGetValue(m.JobId, out var j) ? j.Direct : null),
+            Column<ManPower>.Count("بومی روز", m => m.LocalDay, (m, v) => m.LocalDay = v),
+            Column<ManPower>.Count("بومی شب", m => m.LocalNight, (m, v) => m.LocalNight = v),
+            Column<ManPower>.Count("بومی استراحت", m => m.LocalRest, (m, v) => m.LocalRest = v),
+            Column<ManPower>.Count("غیربومی روز", m => m.NonLocalDay, (m, v) => m.NonLocalDay = v),
+            Column<ManPower>.Count("غیربومی شب", m => m.NonLocalNight, (m, v) => m.NonLocalNight = v),
+            Column<ManPower>.Count("غیربومی استراحت", m => m.NonLocalRest, (m, v) => m.NonLocalRest = v),
+            .. _lookups.Office ? [new("پیمانکار", 14, m => m.SubContractor)] : Array.Empty<Column<ManPower>>()]);
+    }
+
+    EntryGrid Machines()
+    {
+        var machines = _lookups.Machines.ToDictionary(m => m.Id);
+        return EntryGrid.For(_report.Machinery, [
+            new("ماشین‌آلات", 22, m => machines.TryGetValue(m.MachinId, out var x) ? x.Name : Shamsi.Digits($"کد {m.MachinId}")),
+            new("گروه", 14, m => machines.TryGetValue(m.MachinId, out var x) ? x.Department : ""),
+            Column<Machinery>.Count("فعال روز", m => m.DayQty, (m, v) => m.DayQty = v),
+            Column<Machinery>.Count("فعال شب", m => m.NightQty, (m, v) => m.NightQty = v),
+            Column<Machinery>.Count("آماده به کار", m => m.IdleQty, (m, v) => m.IdleQty = v),
+            Column<Machinery>.Count("در تعمیر", m => m.RepairQty, (m, v) => m.RepairQty = v),
+            .. _lookups.Office ? [new("پیمانکار", 14, m => m.SubContractor)] : Array.Empty<Column<Machinery>>()]);
+    }
+
+    void AddActivity()
+    {
+        _grid?.EndEdit();
+        _report.Narratives.Add(new Narrative());
+        Touch();
+        ShowTab();
+        _grid!.CurrentCell = _grid[1, _report.Narratives.Count - 1];
+        _grid.Focus();
+    }
+
+    void RemoveActivity()
+    {
+        if (_grid?.CurrentCell is not { RowIndex: var row }) return;
+        _grid.CancelEdit();
+        _report.Narratives.RemoveAt(row);
+        Touch();
+        ShowTab();
+    }
+
+    Control Notes()
+    {
+        var comments = _report.Comments;
+        var notes = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2, Padding = new Padding(S(12), S(12), S(12), S(16)) };
+        notes.RowStyles.Add(new RowStyle(SizeType.Absolute, S(26)));
+        notes.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        foreach (var (title, text, set, i) in new (string, string, Action<string>, int)[]
+                 {
+                     ("مسائل کارفرما", comments.Client, v => comments.Client = v, 0),
+                     ("مسائل پیمانکار", comments.Contractor, v => comments.Contractor = v, 1),
+                     ("ایمنی (HSE)", comments.Hse, v => comments.Hse = v, 2),
+                 })
+        {
+            var box = new TextBox { Text = text, AccessibleName = title, MaxLength = 500, Multiline = true, BorderStyle = BorderStyle.None };
+            box.TextChanged += (_, _) => { set(box.Text); Touch(); };
+            notes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
+            notes.Controls.Add(new Label { Text = title, ForeColor = Mute, Dock = DockStyle.Fill, Margin = new Padding(S(8), 0, S(8), 0) }, i, 0);
+            notes.Controls.Add(new Field(box) { Dock = DockStyle.Fill, Margin = new Padding(S(8), 0, S(8), 0) }, i, 1);
+        }
+        return notes;
+    }
+}
