@@ -147,8 +147,7 @@ partial class RegisterPage : Panel, IShortcuts
     List<RowChange> Changes() =>
     [
         .. _removed.Select(r => new RowChange(r.Id, r.Version, null)),
-        // New rows go in at the top, so the reverse is the order they were typed in.
-        .. _lines.AsEnumerable().Reverse().Where(l => !l.Values.SequenceEqual(l.Stored.Values)).Select(l => new RowChange(l.Stored.Id, l.Stored.Version, l.Values)),
+        .. _lines.Where(l => !l.Values.SequenceEqual(l.Stored.Values)).Select(l => new RowChange(l.Stored.Id, l.Stored.Version, l.Values)),
     ];
 
     async Task Save()
@@ -243,7 +242,7 @@ partial class RegisterPage : Panel, IShortcuts
         _lines.AddRange(Copy(state.Lines));
         _removed.Clear();
         _removed.AddRange(state.Removed);
-        _grid.RowCount = _lines.Count;
+        _grid.Fit();
         _grid.Invalidate();
         Check();
     }
@@ -307,17 +306,6 @@ partial class RegisterPage : Panel, IShortcuts
         UpdateState();
     }
 
-    void AddRow()
-    {
-        _grid.EndEdit();
-        _lines.Insert(0, NewLine());
-        _grid.RowCount = _lines.Count;
-        _grid.Invalidate();
-        Touch();
-        _grid.CurrentCell = _grid[0, 0];
-        _grid.Focus();
-    }
-
     Line NewLine() => new(new Row { Values = Enumerable.Repeat("", _register.Columns.Length).ToArray() }, Enumerable.Repeat("", _register.Columns.Length).ToArray());
 
     void RemoveRow()
@@ -331,7 +319,7 @@ partial class RegisterPage : Panel, IShortcuts
             if (_lines[row].Stored is { Id: > 0 } stored) _removed.Add(stored);
             _lines.RemoveAt(row);
         }
-        _grid.RowCount = _lines.Count;
+        _grid.Fit();
         _grid.Invalidate();
         Touch();
     }
@@ -394,8 +382,7 @@ partial class RegisterPage : Panel, IShortcuts
             if (col.Kind == Kind.Text && _grid.Columns[i] is DataGridViewTextBoxColumn column) column.MaxInputLength = col.Size;
         }
         _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left) await Sort(cols[e.ColumnIndex]); };
-        // Rows pasted onto a new row are all new. Only a paste that starts on a stored row changes stored ones.
-        _grid.Room = (first, row) => { if (row == _lines.Count || _lines[first].Stored.Id == 0 && _lines[row].Stored.Id != 0) _lines.Insert(row, NewLine()); };
+        if (!Locked) _grid.Add = () => _lines.Add(NewLine());
         _grid.Notice += ShowMessage;
         _grid.Edited += Touch;
         _grid.Rejected += text =>
@@ -459,7 +446,7 @@ partial class RegisterPage : Panel, IShortcuts
             button.Margin = new Padding(0, 0, S(8), 0);
             actions.Controls.Add(button);
         }
-        _add.Click += (_, _) => AddRow();
+        _add.Click += (_, _) => _grid.NewRow();
         _remove.Click += (_, _) => RemoveRow();
         _print.Click += (_, _) => PrintRows();
         _excel.Click += async (_, _) => await Export();

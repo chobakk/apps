@@ -98,7 +98,7 @@ class MainForm : Form
         switch (keys)
         {
             case Keys.Control | Keys.S: _save.PerformClick(); return true;
-            case Keys.Control | Keys.N: if (_tab == 0 && Writes) AddActivity(); return true;
+            case Keys.Control | Keys.N: if (_tab == 0) _grid?.NewRow(); return true;
             case Keys.Control | Keys.P: PrintReport(); return true;
             case Keys.Control | Keys.Z: Undo(true); return true;
             case Keys.Control | Keys.Y: Undo(false); return true;
@@ -217,7 +217,9 @@ class MainForm : Form
         var report = new DailyReport
         {
             ReportDate = _report.ReportDate, ReportNo = _report.ReportNo.Trim(), Version = _report.Version, Weather = _report.Weather,
-            Narratives = _report.Narratives, Comments = _report.Comments,
+            Comments = _report.Comments,
+            // A plus pressed by mistake leaves an empty row.
+            Narratives = _report.Narratives.FindAll(n => n.Id > 0 || n.Qty != 0 || n.Caption + n.Unit + n.Activity + n.Description + n.Tag + n.Eleman + n.Axis + n.Uom + n.SubContractor != ""),
             ManPower = _report.ManPower.FindAll(m => m.Id > 0 || m.Present() + m.Resting() > 0),
             Machinery = _report.Machinery.FindAll(m => m.Id > 0 || m.DayQty + m.NightQty + m.IdleQty + m.RepairQty > 0),
         };
@@ -736,7 +738,7 @@ class MainForm : Form
         var strip = Ruled(new Panel { Dock = DockStyle.Top, Height = S(44) + 1, Padding = new Padding(S(12), 0, S(10), 0) }, DockStyle.Bottom);
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false, Padding = new Padding(0, S(4), 0, 0), Visible = _tab == 0 && Writes };
-        foreach (var (text, click) in new (string, Action)[] { ("افزودن ردیف", AddActivity), ("حذف ردیف", RemoveActivity) })
+        foreach (var (text, click) in new (string, Action)[] { ("افزودن ردیف", () => _grid?.NewRow()), ("حذف ردیف", RemoveActivity) })
         {
             var button = new ActionButton(text) { Height = S(32), Margin = new Padding(S(3), 0, S(3), 0) };
             button.Click += (_, _) => click();
@@ -767,7 +769,7 @@ class MainForm : Form
         foreach (var old in _entry.Controls.Cast<Control>().ToList()) old.Dispose();
         _grid = _tab switch
         {
-            0 when _report.Narratives.Count > 0 => Activities(),
+            0 when Writes || _report.Narratives.Count > 0 => Activities(),
             1 => People(),
             2 => Machines(),
             _ => null,
@@ -777,7 +779,7 @@ class MainForm : Form
             _grid.ReadOnly = !Writes;
             _grid.Edited += () => Touch(null);
             _grid.Notice += ShowMessage;
-            if (_tab == 0) _grid.Room = (_, row) => { if (row == _report.Narratives.Count) _report.Narratives.Add(new Narrative()); };
+            if (_tab == 0 && Writes) _grid.Add = () => _report.Narratives.Add(new Narrative());
             _grid.Rejected += text =>
             {
                 ShowMessage(text);
@@ -788,7 +790,7 @@ class MainForm : Form
         }
         _entry.Controls.Add(_grid ?? (_tab == 3 ? Notes() : new Label
         {
-            Text = "برای این روز فعالیتی ثبت نشده است." + (Writes ? " با «افزودن ردیف» شروع کنید." : ""),
+            Text = "برای این روز فعالیتی ثبت نشده است.",
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute,
         }));
     }
@@ -837,16 +839,6 @@ class MainForm : Form
             Column<Machinery>.Count("آماده به کار", m => m.IdleQty, (m, v) => m.IdleQty = v),
             Column<Machinery>.Count("در تعمیر", m => m.RepairQty, (m, v) => m.RepairQty = v),
             .. _lookups.Office ? [new("پیمانکار", 14, m => m.SubContractor)] : Array.Empty<Column<Machinery>>()]);
-    }
-
-    void AddActivity()
-    {
-        _grid?.EndEdit();
-        _report.Narratives.Add(new Narrative());
-        Touch(null);
-        ShowTab();
-        _grid!.CurrentCell = _grid[1, _report.Narratives.Count - 1];
-        _grid.Focus();
     }
 
     void RemoveActivity()
