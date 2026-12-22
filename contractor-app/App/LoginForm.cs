@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.Data;
 using ContractorApp.Core;
+using Microsoft.Data.Sql;
 using static ContractorApp.App.Ui;
 
 namespace ContractorApp.App;
@@ -12,7 +14,7 @@ class LoginForm : Form
     readonly Settings _settings = Settings.Current;
     readonly Panel _fields = new();
     readonly Label _error = new() { ForeColor = Bad };
-    readonly ActionButton _enter = new("ورود", Look.Primary), _sample = new("مشاهده با داده نمونه", Look.Quiet), _setup = new("راه‌اندازی پایگاه داده", Look.Quiet);
+    readonly ActionButton _enter = new("ورود", Look.Primary), _sample = new("مشاهده با داده نمونه", Look.Quiet), _setup = new("راه‌اندازی پایگاه داده", Look.Quiet), _test = new("آزمایش اتصال");
     readonly FlowLayoutPanel _modes = new() { WrapContents = false };
     TextBox _password = new();
     int _y;
@@ -41,6 +43,8 @@ class LoginForm : Form
         Place(_fields, 162, 268);
         Place(_error, 432, 48);
         Place(_enter, 482, 38);
+        Place(_test, 482, 38);
+        _test.Width = TextWidth(_test.Text, Bold) + S(32);
         _sample.SetBounds(S(400) - S(32) - _sample.Width, S(530), _sample.Width, S(30));
         _setup.SetBounds(S(32), S(530), _setup.Width, S(30));
         Controls.AddRange(_sample, _setup);
@@ -55,18 +59,26 @@ class LoginForm : Form
         Show(Math.Clamp(_settings.Mode, 0, Modes.Length - 1));
 
         _enter.Click += async (_, _) => await SignIn();
+        _test.Click += async (_, _) => await Try(async () =>
+        {
+            if (!HasServer()) return;
+            await SqlStore.CheckOffice(Connection());
+            Say("اتصال برقرار است. می‌توانید وارد شوید.", Good);
+        });
         _sample.Click += (_, _) => Finish(new SampleStore(DateOnly.FromDateTime(DateTime.Today)), "داده نمونه", "کاربر نمونه");
         _setup.Click += (_, _) =>
         {
             if (!HasServer()) return;
-            using var form = new SetupForm(SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text));
+            using var form = new SetupForm(Connection());
             form.ShowDialog(this);
         };
     }
 
     void Show(int mode)
     {
-        (_settings.Mode, _error.Text, _y, _setup.Visible) = (mode, "", 0, mode == 1);
+        (_settings.Mode, _error.Text, _y, _setup.Visible, _test.Visible) = (mode, "", 0, mode == 1, mode == 1);
+        _enter.Left = mode == 1 ? _test.Right + S(8) : S(32);
+        _enter.Width = S(368) - _enter.Left;
         foreach (var old in _fields.Controls.Cast<Control>().ToList()) old.Dispose();
         if (mode == 2)
         {
@@ -78,37 +90,79 @@ class LoginForm : Form
             return;
         }
         if (mode == 0) Input("نشانی سرویس", _settings.Address, v => _settings.Address = v, 200);
-        else
-        {
-            Input("نام سرور", _settings.Server, v => _settings.Server = v, 128);
-            Input("نام پایگاه داده", _settings.Database, v => _settings.Database = v, 128);
-        }
+        else Pick("نام سرور", "جستجو", _settings.Server, v => _settings.Server = v, FindServers);
         Input(mode == 1 ? "نام کاربری (خالی: حساب ویندوز)" : "نام کاربری", _settings.User, v => _settings.User = v, 20);
         _password = Input("رمز عبور", "", _ => { }, 128);
         _password.UseSystemPasswordChar = true;
+        if (mode == 1) Pick("نام پایگاه داده", "فهرست", _settings.Database, v => _settings.Database = v, FindDatabases);
     }
 
     TextBox Input(string caption, string value, Action<string> set, int max)
     {
         var box = new TextBox { Text = value, BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = max, AccessibleName = caption };
-        box.TextChanged += (_, _) => set(box.Text.Trim());
-        _fields.Controls.Add(new Label { Text = caption, ForeColor = Mute, Bounds = new(0, S(_y), S(336), S(22)) });
-        _fields.Controls.Add(new Field(box) { Bounds = new(0, S(_y + 22), S(336), S(36)) });
-        _y += 67;
+        Row(caption, box, set, 0);
         return box;
     }
 
+    /// <summary>A box to type in, with a button that fills its list.</summary>
+    void Pick(string caption, string button, string value, Action<string> set, Func<Task<List<string>>> find)
+    {
+        var box = new ComboBox { Text = value, FlatStyle = FlatStyle.Flat, RightToLeft = RightToLeft.No, MaxLength = 128, AccessibleName = caption };
+        var fill = new ActionButton(button) { AccessibleName = $"{button} {caption}" };
+        fill.SetBounds(0, S(_y + 22), S(80), S(36));
+        Row(caption, box, set, 88);
+        _fields.Controls.Add(fill);
+        fill.Click += async (_, _) =>
+        {
+            List<string> found = [];
+            await Try(async () => found = await find());
+            if (found.Count == 0) return;
+            box.Items.Clear();
+            box.Items.AddRange([.. found]);
+            box.Focus();
+            box.DroppedDown = true;
+        };
+    }
+
+    void Row(string caption, Control box, Action<string> set, int left)
+    {
+        box.TextChanged += (_, _) => set(box.Text.Trim());
+        _fields.Controls.Add(new Label { Text = caption, ForeColor = Mute, Bounds = new(0, S(_y), S(336), S(22)) });
+        _fields.Controls.Add(new Field(box) { Bounds = new(S(left), S(_y + 22), S(336 - left), S(36)) });
+        _y += 67;
+    }
+
+    async Task<List<string>> FindServers()
+    {
+        Say("در حال جستجوی شبکه…", Mute);
+        var found = await Task.Run(() => SqlDataSourceEnumerator.Instance.GetDataSources().Rows.Cast<DataRow>()
+            .Select(r => r["InstanceName"] is string { Length: > 0 } instance ? $@"{r["ServerName"]}\{instance}" : $"{r["ServerName"]}").Distinct().Order().ToList());
+        // Only servers that run the SQL Server Browser service answer, and firewalls and routers stop the question.
+        Say(found.Count == 0 ? "سروری پیدا نشد. بعضی سرورها در جستجو دیده نمی‌شوند؛ نام یا نشانی سرور را تایپ کنید." : "", Mute);
+        return found;
+    }
+
+    async Task<List<string>> FindDatabases()
+    {
+        if (_settings.Server == "") throw new StoreException("اول نام سرور را وارد کنید.");
+        var found = await SqlStore.Databases(Connection());
+        if (found.Count == 0) throw new StoreException("ورود به سرور انجام شد، ولی این کاربر به هیچ پایگاه داده‌ای دسترسی ندارد.");
+        return found;
+    }
+
+    string Connection() => SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text);
+
+    void Say(string text, Color color) => (_error.ForeColor, _error.Text) = (color, text);
+
     bool HasServer()
     {
-        _error.Text = _settings.Server == "" || _settings.Database == "" ? "نام سرور و پایگاه داده را وارد کنید." : "";
+        Say(_settings.Server == "" || _settings.Database == "" ? "نام سرور و پایگاه داده را وارد کنید." : "", Bad);
         return _error.Text == "";
     }
 
     async Task SignIn()
     {
-        _error.Text = "";
-        SetBusy(true);
-        try
+        await Try(async () =>
         {
             switch (_settings.Mode)
             {
@@ -119,26 +173,29 @@ class LoginForm : Form
                     break;
                 case 1:
                     if (!HasServer()) return;
-                    var connection = SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text);
-                    if (!(await SqlStore.Login(connection, allowAdmin: true) ?? throw new StoreException("ورود پذیرفته نشد. نام کاربری، رمز عبور و نام پایگاه داده را بررسی کنید.")))
-                        throw new StoreException("کاربران پیمانکار، در دفتر هم، از زبانه «اینترنت» وارد می‌شوند.");
+                    await SqlStore.CheckOffice(Connection());
                     var user = _settings.User == "" ? Environment.UserName : _settings.User;
-                    Finish(new SqlStore(connection, user, null), "شبکه دفتر", user);
+                    Finish(new SqlStore(Connection(), user, null), "شبکه دفتر", user);
                     break;
                 default:
                     Finish(new LocalStore(Settings.LocalData), "بدون اتصال", "این رایانه");
                     break;
             }
-        }
-        catch (StoreException e)
-        {
-            _error.Text = e.Message;
-        }
-        finally { SetBusy(false); }
+        });
         if (_error.Text != "" && _settings.Mode != 2) { _password.Focus(); _password.SelectAll(); }
     }
 
-    void SetBusy(bool busy) => _modes.Enabled = _fields.Enabled = _enter.Enabled = _sample.Enabled = _setup.Enabled = !busy;
+    /// <summary>Runs one job with the form locked, and shows what went wrong.</summary>
+    async Task Try(Func<Task> job)
+    {
+        _error.Text = "";
+        SetBusy(true);
+        try { await job(); }
+        catch (StoreException e) { Say(e.Message, Bad); }
+        finally { SetBusy(false); }
+    }
+
+    void SetBusy(bool busy) => _modes.Enabled = _fields.Enabled = _enter.Enabled = _test.Enabled = _sample.Enabled = _setup.Enabled = !busy;
 
     void Finish(IReportStore store, string source, string user)
     {

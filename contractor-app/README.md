@@ -59,9 +59,15 @@ Tests against a real server run only when these are set, and only a throwaway se
 - `CONTRACTOR_TEST_SQL`: administrator connection string; makes and drops its own databases and logins. This includes the tests of what contractors can reach.
 - `CONTRACTOR_TEST_DB`: connection string of a database prepared by the import; adds and removes rows dated 2090.
 
-## Bringing in the old system
+## Working on the old system's live database
 
-On the login screen, شبکه دفتر, then راه‌اندازی پایگاه داده, signed in as a SQL Server administrator. Name a new database and pick a full backup of the old one. The first run creates the new database with roles and logins; later runs add, update and delete only what changed in the old system, and keep rows that were edited in the new one. A database this tool did not make is never touched.
+On the login screen, شبکه دفتر, pick the server and the database the old program uses, sign in as a SQL Server administrator, then راه‌اندازی پایگاه داده, پایگاه داده فعلی. This runs once and only adds: the `App_` tables and view, the two roles, and a SQL Server login for each person in `Tbl_Users` with the same name and password. After that both programs work on the same rows. Running it again adds people who are new. Password changes do not carry over between the programs. Take a backup first.
+
+The search for servers finds only those that run the SQL Server Browser service; any other address can be typed.
+
+## Bringing the old system into a separate database
+
+On the login screen, شبکه دفتر, then راه‌اندازی پایگاه داده, انتقال از پشتیبان, signed in as a SQL Server administrator. Name a new database and pick a full backup of the old one. The first run creates the new database with roles and logins; later runs add, update and delete only what changed in the old system, and keep rows that were edited in the new one. A database this tool did not make is never touched.
 
 ## Updates and releases
 

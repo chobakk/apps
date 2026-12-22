@@ -1,15 +1,16 @@
 using ContractorApp.Core;
+using Microsoft.Data.SqlClient;
 using static ContractorApp.App.Ui;
 
 namespace ContractorApp.App;
 
-/// <summary>For the administrator: brings data over from a backup of the old system, and makes logins.</summary>
+/// <summary>For the administrator: prepares the old system's database for use by both programs, or brings data over from a backup of it, and makes logins.</summary>
 class SetupForm : Form
 {
     readonly OldSystem _old;
     readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
     readonly Panel _body = new() { Dock = DockStyle.Fill };
-    readonly Panel[] _pages = [new() { Dock = DockStyle.Fill }, new() { Dock = DockStyle.Fill, Visible = false }];
+    readonly Panel[] _pages = [new() { Dock = DockStyle.Fill }, new() { Dock = DockStyle.Fill, Visible = false }, new() { Dock = DockStyle.Fill, Visible = false }];
     Panel _page;
     readonly ActionButton _run = new("اجرای انتقال", Look.Primary) { Enabled = false };
     bool _busy, _clean;
@@ -27,16 +28,18 @@ class SetupForm : Form
         var tabs = Ruled(new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(44) + 1, WrapContents = false, Padding = new Padding(S(12), 0, S(12), 0) }, DockStyle.Bottom);
         _body.Controls.Add(tabs);
         _page = _pages[0];
-        Import();
+        InPlace(new SqlConnectionStringBuilder(connectionString));
         _page = _pages[1];
+        Import();
+        _page = _pages[2];
         var open = Users();
-        foreach (var (i, name) in new[] { "انتقال داده", "کاربران" }.Index())
+        foreach (var (i, name) in new[] { "پایگاه داده فعلی", "انتقال از پشتیبان", "کاربران" }.Index())
         {
             var tab = new TabButton(name) { Checked = i == 0 };
             tab.CheckedChanged += (_, _) =>
             {
                 _pages[i].Visible = tab.Checked;
-                if (i == 1 && tab.Checked) open();
+                if (i == 2 && tab.Checked) open();
             };
             tabs.Controls.Add(tab);
         }
@@ -49,6 +52,37 @@ class SetupForm : Form
         control.SetBounds(S(720 - right - width), S(y), S(width), S(height));
         _page.Controls.Add(control);
         return control;
+    }
+
+    void InPlace(SqlConnectionStringBuilder to)
+    {
+        var name = to.InitialCatalog;
+        Place(new Label { Text = "کار روی پایگاه داده سامانه قبلی", Font = Heading }, 24, 16, 672, 32);
+        Place(new Label
+        {
+            ForeColor = Mute,
+            Text = $"پایگاه داده «{name}» روی سرور «{to.DataSource}» یک بار آماده می‌شود تا این برنامه و برنامه Access هم‌زمان با همان داده‌ها کار کنند.\n\n"
+                + "جدول‌ها و داده‌های فعلی تغییر نمی‌کنند. فقط چند جدول کمکی اضافه می‌شود و هر کاربر سامانه قبلی با همان نام کاربری و رمز فعلی‌اش وارد این برنامه می‌شود. تغییر رمز در یک برنامه، رمز برنامه دیگر را عوض نمی‌کند.\n\n"
+                + "پیش از شروع، از پایگاه داده پشتیبان بگیرید.",
+        }, 24, 56, 672, 190);
+        var prepare = Place(new ActionButton("آماده‌سازی", Look.Primary), 568, 260, 128, 36);
+        var message = Place(new Label { ForeColor = Mute, AutoEllipsis = true }, 24, 260, 536, 90);
+        prepare.Click += async (_, _) =>
+        {
+            if (!Confirm(this, $"پایگاه داده «{name}» آماده شود؟ آیا از آن پشتیبان گرفته‌اید؟")) return;
+            await Work(message, async () =>
+            {
+                ShowNotes(await _old.UseInPlace());
+                return "پایگاه داده آماده است. این پنجره را ببندید و وارد شوید.";
+            });
+        };
+    }
+
+    // The labels are small and these need action, so they get their own window.
+    void ShowNotes(List<string> notes)
+    {
+        if (notes.Count > 0)
+            MessageBox.Show(this, string.Join("\n\n", notes), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
     }
 
     void Import()
@@ -103,9 +137,7 @@ class SetupForm : Form
             {
                 var result = await _old.Apply();
                 Show(result.Tables);
-                // The label is small and these need action, so they get their own window.
-                if (result.Notes.Count > 0)
-                    MessageBox.Show(this, string.Join("\n\n", result.Notes), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+                ShowNotes(result.Notes);
                 return "انتقال انجام شد." + Conflicts(result);
             });
         };

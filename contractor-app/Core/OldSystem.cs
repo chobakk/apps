@@ -14,6 +14,7 @@ public record Person(string Id, string Name, bool Office, bool Active, string Co
 
 /// <summary>
 /// Brings the new database, named in the connection string, up to date from a backup of the old one. For SQL Server administrators only.
+/// Or, with UseInPlace, lets the app work on the live old database itself, next to the old program.
 /// The backup is restored once, beside the target, by Preview; Apply uses that copy and drops it. Dispose drops a copy that was never applied.
 /// </summary>
 public class OldSystem(string connectionString) : IAsyncDisposable
@@ -43,14 +44,14 @@ public class OldSystem(string connectionString) : IAsyncDisposable
     {
         if (await Drop() is { } left) throw new StoreException(left);
         var creates = !await TargetExists(c);
+        if (!creates && await Scalar(c, "SELECT OBJECT_ID(QUOTENAME(@db) + N'.dbo.App_ImportLog', N'U')", ("@db", _target)) == null)
+            throw new StoreException($"«{_target}» پایگاه داده زنده سامانه قبلی است و خودش به‌روز است. برای انتقال از پشتیبان نام دیگری بگذارید.");
         var date = await Restore(c, backupPath);
         await c.ChangeDatabaseAsync(_temp!);
         await RefuseCode(c);
-        if (await Scalar(c, "SELECT OBJECT_ID(N'dbo.App_ImportLog')") != null)
+        if (await Scalar(c, "SELECT COALESCE(OBJECT_ID(N'dbo.App_ImportLog'), OBJECT_ID(N'dbo.App_Owner'))") != null)
             throw new StoreException("این فایل پشتیبانِ سامانه جدید است، نه سامانه قبلی.");
-        var missing = Daily.Keys.Concat(Lookups).Concat(Editable).Append("Tbl_CommentPlanning").Append("Tbl_Users").Distinct()
-            .Except(await Query(c, "SELECT name FROM sys.tables WHERE schema_id = 1", r => r.GetString(0)), StringComparer.OrdinalIgnoreCase).ToList();
-        if (missing.Count > 0) throw new StoreException($"این فایل پشتیبانِ سامانه قبلی نیست. جدول‌هایی که در آن نیست: {string.Join("، ", missing)}");
+        await RequireTables(c, "این فایل پشتیبانِ سامانه قبلی نیست.");
 
         var counts = new List<TableCount>();
         if (creates)
@@ -65,6 +66,44 @@ public class OldSystem(string connectionString) : IAsyncDisposable
         var leftovers = await Query(c, "SELECT name FROM sys.databases WHERE name LIKE REPLACE(REPLACE(@db, N'[', N'[[]'), N'_', N'[_]') + N'[_]import[_]%' AND name <> @temp", r => r.GetString(0), ("@db", _target), ("@temp", _temp));
         return _preview = new(creates, date, counts, leftovers.Select(name => $"پایگاه داده موقت «{name}» از یک انتقال نیمه‌کاره مانده است و رمزهای قدیمی را دارد. اگر انتقال دیگری در حال اجرا نیست، آن را دستی حذف کنید.").ToList());
     });
+
+    static async Task RequireTables(SqlConnection c, string problem)
+    {
+        var missing = Daily.Keys.Concat(Lookups).Concat(Editable).Append("Tbl_CommentPlanning").Append("Tbl_Users").Distinct()
+            .Except(await Query(c, "SELECT name FROM sys.tables WHERE schema_id = 1", r => r.GetString(0)), StringComparer.OrdinalIgnoreCase).ToList();
+        if (missing.Count > 0) throw new StoreException($"{problem} جدول‌هایی که در آن نیست: {string.Join("، ", missing)}");
+    }
+
+    /// <summary>
+    /// Prepares the live old database, so that this app and the old program share it. Only adds: this app's own tables, view and roles, and a login for each person in Tbl_Users.
+    /// Nothing the old program has is changed. Running it again adds the people who are new in Tbl_Users. Returns messages for the administrator.
+    /// </summary>
+    public async Task<List<string>> UseInPlace()
+    {
+        try
+        {
+            await using var c = await Open();
+            if (await Scalar(c, "SELECT DB_ID(@db)", ("@db", _target)) == null) throw new StoreException($"پایگاه داده «{_target}» روی این سرور نیست.");
+            await c.ChangeDatabaseAsync(_target);
+            if (await Scalar(c, "SELECT OBJECT_ID(N'dbo.App_ImportLog')") != null) throw new StoreException("این پایگاه داده را همین سامانه ساخته و آماده است.");
+            await RequireTables(c, "این پایگاه داده سامانه قبلی نیست.");
+            await RefuseCode(c);
+            // An error leaves the transaction open, and closing the connection undoes it.
+            await Exec(c, "BEGIN TRANSACTION");
+            await AddOwnObjects(c);
+            await Upgrade(c);
+            var notes = new List<string>();
+            foreach (var u in await Users(c, _target))
+                if (string.IsNullOrEmpty(u.Password)) notes.Add($"کاربر «{u.Id}» در سامانه قبلی رمز ندارد، پس نام کاربری برایش ساخته نشد.");
+                else await AddLogin(c, u, notes);
+            await Exec(c, "COMMIT");
+            return notes;
+        }
+        catch (SqlException e) { throw Failed(e); }
+    }
+
+    static Task<List<User>> Users(SqlConnection c, string db) => Query(c, $"SELECT UserID, UserName, Pass, Department, Active FROM {Name(db)}.dbo.Tbl_Users", r =>
+        new User(r.GetString(0), r.GetString(1), r[2] as string, r[3] as string, r[4] as bool?));
 
     /// <summary>Everything here runs as a SQL Server administrator, so a backup that brings code which would start by itself is refused before anything is changed in it.</summary>
     static async Task RefuseCode(SqlConnection c)
@@ -83,8 +122,7 @@ public class OldSystem(string connectionString) : IAsyncDisposable
     {
         if (_temp == null) throw new InvalidOperationException("Preview first.");
         var result = _preview;
-        var users = await Query(c, $"SELECT UserID, UserName, Pass, Department, Active FROM {Name(_temp)}.dbo.Tbl_Users", r =>
-            new User(r.GetString(0), r.GetString(1), r[2] as string, r[3] as string, r[4] as bool?));
+        var users = await Users(c, _temp);
 
         if (result.Creates)
         {
@@ -257,9 +295,6 @@ public class OldSystem(string connectionString) : IAsyncDisposable
     async Task Prepare(SqlConnection c)
     {
         await c.ChangeDatabaseAsync(_temp!);
-        var concerns = await Query(c, "SELECT TOP (2) name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.Tbl_CommentPlanning') AND name LIKE N'Concerns%' ORDER BY column_id", r => r.GetString(0));
-        if (concerns.Count < 2) throw new StoreException("ستون‌های یادداشت کارفرما و پیمانکار در پشتیبان پیدا نشد.");
-
         // The owner recorded in the backup may be the old shared login, which must not get in as dbo.
         await Exec(c, $"DECLARE @sql nvarchar(400) = N'ALTER AUTHORIZATION ON DATABASE::{Name(_temp!).Replace("'", "''")} TO ' + QUOTENAME(SUSER_SNAME(0x01)); EXEC (@sql)");
         foreach (var user in await Query(c, "SELECT name FROM sys.database_principals WHERE type IN ('S', 'U', 'G', 'E', 'X', 'C', 'K') AND principal_id > 4", r => r.GetString(0)))
@@ -283,26 +318,34 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             CREATE TABLE dbo.App_ImportLog (Id int IDENTITY PRIMARY KEY, At datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), ByUser nvarchar(128) NOT NULL,
                 FileName nvarchar(500) NOT NULL, BackupDate datetime2 NOT NULL, Summary nvarchar(max) NOT NULL);
             """);
-        await Exec(c, $"""
-            CREATE VIEW dbo.App_Comments (ID, ReportNo, Client, Contractor, Hse) AS
-            SELECT ID, ReportNo, {Name(concerns[0])}, {Name(concerns[1])}, CommentHSE FROM dbo.Tbl_CommentPlanning
-            """);
         foreach (var t in await Tables(c, _temp!))
             await Exec(c, $"""
                 INSERT dbo.App_ImportRow (TableName, Id, Hash) SELECT @table, Id, Hash FROM ({Hashes(t, _temp!)}) x;
                 DBCC CHECKIDENT ({Text($"dbo.{Name(t.Name)}")}, RESEED, {FirstNewId}) WITH NO_INFOMSGS;
                 """, ("@table", t.Name));
 
-        await Exec(c, $"CREATE ROLE {Office}; CREATE ROLE {Contractor}");
-        foreach (var table in Daily.Keys.Append("App_Comments")) await Exec(c, $"GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.{table} TO {Office}");
-        foreach (var table in Lookups) await Exec(c, $"GRANT SELECT ON dbo.{table} TO {Office}");
-        foreach (var table in Editable) await Exec(c, $"GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.{table} TO {Office}");
+        await AddOwnObjects(c);
 
         // AddUsers puts the people back without their passwords. Column statistics hold copies of them, and the last command wipes freed pages.
         await Exec(c, "TRUNCATE TABLE dbo.Tbl_Users");
         foreach (var name in await Query(c, "SELECT name FROM sys.stats WHERE object_id = OBJECT_ID(N'dbo.Tbl_Users') AND (auto_created = 1 OR user_created = 1)", r => r.GetString(0)))
             await Exec(c, $"DROP STATISTICS dbo.Tbl_Users.{Name(name)}");
         await Exec(c, "EXEC sys.sp_clean_db_free_space @db", ("@db", _temp!));
+    }
+
+    /// <summary>The view on the notes, and the roles with their rights. Leaves what is already there.</summary>
+    static async Task AddOwnObjects(SqlConnection c)
+    {
+        var concerns = await Query(c, "SELECT TOP (2) name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.Tbl_CommentPlanning') AND name LIKE N'Concerns%' ORDER BY column_id", r => r.GetString(0));
+        if (concerns.Count < 2) throw new StoreException("ستون‌های یادداشت کارفرما و پیمانکار در پایگاه داده قبلی پیدا نشد.");
+        await Exec(c, $"""
+            CREATE OR ALTER VIEW dbo.App_Comments (ID, ReportNo, Client, Contractor, Hse) AS
+            SELECT ID, ReportNo, {Name(concerns[0])}, {Name(concerns[1])}, CommentHSE FROM dbo.Tbl_CommentPlanning
+            """);
+        foreach (var role in new[] { Office, Contractor }) await Exec(c, $"IF DATABASE_PRINCIPAL_ID('{role}') IS NULL CREATE ROLE {role}");
+        foreach (var table in Daily.Keys.Append("App_Comments")) await Exec(c, $"GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.{table} TO {Office}");
+        foreach (var table in Lookups) await Exec(c, $"GRANT SELECT ON dbo.{table} TO {Office}");
+        foreach (var table in Editable) await Exec(c, $"GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.{table} TO {Office}");
     }
 
     /// <summary>
@@ -371,33 +414,41 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             await Exec(c, "INSERT dbo.Tbl_Users (UserID, UserName, Department, Active) VALUES (@id, @name, @department, @active)",
                 ("@id", u.Id), ("@name", u.Name), ("@department", u.Department), ("@active", u.Active));
             if (string.IsNullOrEmpty(u.Password)) continue;
-            switch (await Owner(c, u.Id))
-            {
-                case Account.Foreign: notes.Add($"نام کاربری «{u.Id}» از قبل روی سرور هست، پس تغییری نکرد و به پایگاه داده جدید دسترسی نگرفت."); break;
-                case Account.Missing:
-                    await Exec(c, "SAVE TRANSACTION one_user");
-                    try
-                    {
-                        await CreateLogin(c, u.Id, u.Password, Office);
-                        if (!_preview.Creates && u.Active == true) notes.Add($"کاربر تازه «{u.Id}» ({u.Name}) از سامانه قبلی آمد و دسترسی دفتر گرفت. اگر نباید داشته باشد، او را در فهرست کاربران غیرفعال کنید.");
-                        if (u.Active != true) await Exec(c, $"ALTER LOGIN {Name(u.Id)} DISABLE");
-                    }
-                    catch (SqlException e)
-                    {
-                        await Exec(c, "ROLLBACK TRANSACTION one_user");
-                        notes.Add($"نام کاربری «{u.Id}» ساخته نشد. {e.Message}");
-                    }
-                    break;
-            }
+            if (await AddLogin(c, u, notes) && !_preview.Creates && u.Active == true)
+                notes.Add($"کاربر تازه «{u.Id}» ({u.Name}) از سامانه قبلی آمد و دسترسی دفتر گرفت. اگر نباید داشته باشد، او را در فهرست کاربران غیرفعال کنید.");
         }
         return notes;
     }
 
+    /// <summary>Gives a person of the old system an office login with the same name and password, disabled when they were inactive. False when none was made; notes says why, unless they had one.</summary>
+    async Task<bool> AddLogin(SqlConnection c, User u, List<string> notes)
+    {
+        switch (await Owner(c, u.Id))
+        {
+            case Account.Ours: return false;
+            case Account.Foreign: notes.Add($"نام کاربری «{u.Id}» از قبل روی سرور هست، پس تغییری نکرد و به این سامانه دسترسی نگرفت."); return false;
+        }
+        await Exec(c, "SAVE TRANSACTION one_user");
+        try
+        {
+            await CreateLogin(c, u.Id, u.Password!, Office);
+            if (u.Active != true) await Exec(c, $"ALTER LOGIN {Name(u.Id)} DISABLE");
+            return true;
+        }
+        catch (SqlException e)
+        {
+            await Exec(c, "ROLLBACK TRANSACTION one_user");
+            notes.Add($"نام کاربری «{u.Id}» ساخته نشد. {e.Message}");
+            return false;
+        }
+    }
+
     enum Account { Missing, Ours, Foreign }
 
-    /// <summary>A login counts as ours only when it is already in one of the two roles of the target.</summary>
+    /// <summary>A login counts as ours only when it is already in one of the two roles of the target. A database user of that name outside the roles may be the old program's, also when its login is gone.</summary>
     static async Task<Account> Owner(SqlConnection c, string id) => (Account)(int)(await Scalar(c, $"""
-        SELECT CASE WHEN SUSER_ID(@id) IS NULL THEN 0 WHEN EXISTS (
+        SELECT CASE WHEN SUSER_ID(@id) IS NULL THEN IIF(USER_ID(@id) IS NULL OR EXISTS (SELECT 1 FROM sys.database_role_members WHERE member_principal_id = USER_ID(@id)
+            AND role_principal_id IN (USER_ID('{Office}'), USER_ID('{Contractor}'))), 0, 2) WHEN EXISTS (
             SELECT 1 FROM sys.database_role_members m JOIN sys.database_principals u ON u.principal_id = m.member_principal_id
             WHERE u.sid = SUSER_SID(@id) AND u.name = @id AND m.role_principal_id IN (USER_ID('{Office}'), USER_ID('{Contractor}'))) THEN 1 ELSE 2 END
         """, ("@id", id)))!;
@@ -414,8 +465,8 @@ public class OldSystem(string connectionString) : IAsyncDisposable
     async Task<bool> TargetExists(SqlConnection c)
     {
         if (await Scalar(c, "SELECT DB_ID(@db)", ("@db", _target)) == null) return false;
-        if (await Scalar(c, "SELECT OBJECT_ID(QUOTENAME(@db) + N'.dbo.App_ImportLog', N'U')", ("@db", _target)) == null)
-            throw new StoreException($"پایگاه داده «{_target}» را این سامانه نساخته است و شاید پایگاه داده سامانه قبلی باشد، پس هیچ تغییری در آن داده نشد. برای سامانه جدید نام دیگری بگذارید.");
+        if (await Scalar(c, "SELECT COALESCE(OBJECT_ID(QUOTENAME(@db) + N'.dbo.App_ImportLog', N'U'), OBJECT_ID(QUOTENAME(@db) + N'.dbo.App_Owner', N'U'))", ("@db", _target)) == null)
+            throw new StoreException($"پایگاه داده «{_target}» برای این سامانه آماده نشده است، پس هیچ تغییری در آن داده نشد. برای کار روی همین پایگاه داده از زبانه «پایگاه داده فعلی» شروع کنید؛ برای انتقال از پشتیبان نام دیگری بگذارید.");
         return true;
     }
 
