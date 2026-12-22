@@ -81,6 +81,8 @@ public record Lookups(List<JobTitle> JobTitles, List<Machine> Machines, List<str
 {
     /// <summary>Office users see everything; contractors only their own rows, and only the registers that hold such rows.</summary>
     public bool Office { get; init; }
+    /// <summary>The parts of the app this user has, see Access. Null means all.</summary>
+    public Dictionary<string, int>? Rights { get; init; }
     /// <summary>Every contractor for the office, only the own name for a contractor.</summary>
     public List<string> Contractors { get; init; } = [];
 }

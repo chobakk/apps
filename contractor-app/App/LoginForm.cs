@@ -62,14 +62,14 @@ class LoginForm : Form
         _test.Click += async (_, _) => await Try(async () =>
         {
             if (!HasServer()) return;
-            await SqlStore.CheckOffice(Connection());
+            await SqlStore.CheckOffice(await Resolve());
             Say("اتصال برقرار است. می‌توانید وارد شوید.", Good);
         });
         _sample.Click += (_, _) => Finish(new SampleStore(DateOnly.FromDateTime(DateTime.Today)), "داده نمونه", "کاربر نمونه");
         _setup.Click += (_, _) =>
         {
             if (!HasServer()) return;
-            using var form = new SetupForm(Connection());
+            using var form = new SetupForm(SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text));
             form.ShowDialog(this);
         };
     }
@@ -145,12 +145,12 @@ class LoginForm : Form
     async Task<List<string>> FindDatabases()
     {
         if (_settings.Server == "") throw new StoreException("اول نام سرور را وارد کنید.");
-        var found = await SqlStore.Databases(Connection());
+        var found = await SqlStore.Databases(await Resolve());
         if (found.Count == 0) throw new StoreException("ورود به سرور انجام شد، ولی این کاربر به هیچ پایگاه داده‌ای دسترسی ندارد.");
         return found;
     }
 
-    string Connection() => SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text);
+    Task<string> Resolve() => SqlStore.Resolve(_settings.Server, _settings.Database, _settings.User, _password.Text);
 
     void Say(string text, Color color) => (_error.ForeColor, _error.Text) = (color, text);
 
@@ -173,9 +173,11 @@ class LoginForm : Form
                     break;
                 case 1:
                     if (!HasServer()) return;
-                    await SqlStore.CheckOffice(Connection());
+                    var connection = await Resolve();
+                    await SqlStore.CheckOffice(connection);
                     var user = _settings.User == "" ? Environment.UserName : _settings.User;
-                    Finish(new SqlStore(Connection(), user, null), "شبکه دفتر", user);
+                    await SqlStore.SignedIn(connection, user, "شبکه دفتر");
+                    Finish(new SqlStore(connection, user, null), "شبکه دفتر", user);
                     break;
                 default:
                     Finish(new LocalStore(Settings.LocalData), "بدون اتصال", "این رایانه");

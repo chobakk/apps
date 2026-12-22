@@ -4,20 +4,20 @@ using static ContractorApp.App.Ui;
 
 namespace ContractorApp.App;
 
-/// <summary>For the administrator: prepares the old system's database for use by both programs, or brings data over from a backup of it, and makes logins.</summary>
+/// <summary>For the administrator: prepares the old system's database for use by both programs, or brings data over from a backup of it.</summary>
 class SetupForm : Form
 {
     readonly OldSystem _old;
     readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
     readonly Panel _body = new() { Dock = DockStyle.Fill };
-    readonly Panel[] _pages = [new() { Dock = DockStyle.Fill }, new() { Dock = DockStyle.Fill, Visible = false }, new() { Dock = DockStyle.Fill, Visible = false }];
+    readonly Panel[] _pages = [new() { Dock = DockStyle.Fill }, new() { Dock = DockStyle.Fill, Visible = false }];
     Panel _page;
     readonly ActionButton _run = new("اجرای انتقال", Look.Primary) { Enabled = false };
     bool _busy, _clean;
 
     public SetupForm(string connectionString)
     {
-        _old = new OldSystem(connectionString);
+        _old = new OldSystem(connectionString, Settings.AdminHash);
         Text = "راه‌اندازی و انتقال داده";
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
         (Icon, RightToLeft, StartPosition, FormBorderStyle, MaximizeBox, MinimizeBox) = (AppIcon, RightToLeft.Yes, FormStartPosition.CenterParent, FormBorderStyle.FixedDialog, false, false);
@@ -31,16 +31,10 @@ class SetupForm : Form
         InPlace(new SqlConnectionStringBuilder(connectionString));
         _page = _pages[1];
         Import();
-        _page = _pages[2];
-        var open = Users();
-        foreach (var (i, name) in new[] { "پایگاه داده فعلی", "انتقال از پشتیبان", "کاربران" }.Index())
+        foreach (var (i, name) in new[] { "پایگاه داده فعلی", "انتقال از پشتیبان" }.Index())
         {
             var tab = new TabButton(name) { Checked = i == 0 };
-            tab.CheckedChanged += (_, _) =>
-            {
-                _pages[i].Visible = tab.Checked;
-                if (i == 2 && tab.Checked) open();
-            };
+            tab.CheckedChanged += (_, _) => _pages[i].Visible = tab.Checked;
             tabs.Controls.Add(tab);
         }
         ActiveControl = _body;
@@ -141,64 +135,6 @@ class SetupForm : Form
                 return "انتقال انجام شد." + Conflicts(result);
             });
         };
-    }
-
-    /// <summary>Returns what reads the list, for when the tab opens.</summary>
-    Func<Task> Users()
-    {
-        List<Person> people = [];
-        EntryGrid? grid = null;
-        var table = Place(new Panel { BackColor = Line, Padding = new Padding(1) }, 24, 56, 672, 224);
-        var block = Place(new ActionButton("بستن یا باز کردن حساب"), 520, 290, 176, 36);
-        var id = new TextBox { BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = 20, AccessibleName = "نام کاربری" };
-        var password = new TextBox { BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = 128, UseSystemPasswordChar = true, AccessibleName = "رمز عبور" };
-        var kind = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, AccessibleName = "نوع" };
-        kind.Items.AddRange(["دفتر", "پیمانکار"]);
-        kind.SelectedIndex = 1;
-        var contractor = new TextBox { BorderStyle = BorderStyle.None, MaxLength = 50, AccessibleName = "نام پیمانکار" };
-        kind.SelectedIndexChanged += (_, _) => contractor.Enabled = kind.SelectedIndex == 1;
-        var save = new ActionButton("ذخیره کاربر", Look.Primary);
-
-        Place(new Label { Text = "کاربران سامانه", Font = Heading }, 24, 14, 672, 32);
-        Place(Ruled(new Panel(), DockStyle.Top), 0, 340, 720, 1);
-        Place(new Label { Text = "کاربر جدید یا رمز تازه", Font = Heading }, 24, 350, 672, 30);
-        foreach (var (caption, input, right, width) in new (string, Control, int, int)[] { ("نام کاربری", id, 24, 112), ("رمز عبور", password, 148, 128), ("نوع", kind, 288, 132), ("نام پیمانکار", contractor, 432, 124) })
-        {
-            Place(new Label { Text = caption, ForeColor = Mute }, right, 382, width, 22);
-            Place(new Field(input), right, 406, width, 36);
-        }
-        Place(save, 568, 406, 128, 36);
-        var message = Place(new Label { ForeColor = Mute, AutoEllipsis = true }, 24, 448, 672, 42);
-
-        async Task List()
-        {
-            people = await _old.GetUsers();
-            grid?.Dispose();
-            table.Controls.Add(grid = EntryGrid.For(people,
-                new("نام کاربری", 25, p => p.Id), new("نام", 30, p => p.Name),
-                new("نوع", 30, p => p.Office ? "دفتر" : $"پیمانکار {p.Contractor}"), new("وضعیت", 15, p => p.Active ? "باز" : "بسته", Tag: p => !p.Active)));
-        }
-
-        block.Click += async (_, _) =>
-        {
-            if (grid?.CurrentRow is not { } row) return;
-            var person = people[row.Index];
-            await Work(message, async () =>
-            {
-                await _old.SetActive(person.Id, !person.Active);
-                await List();
-                return $"حساب «{person.Id}» {(person.Active ? "بسته" : "باز")} شد.";
-            });
-        };
-        save.Click += async (_, _) => await Work(message, async () =>
-        {
-            await _old.SaveUser(id.Text, password.Text, kind.SelectedIndex == 0 ? null : contractor.Text);
-            var saved = id.Text.Trim();
-            id.Text = password.Text = "";
-            await List();
-            return $"کاربر «{saved}» ذخیره شد.";
-        });
-        return () => Work(message, async () => { await List(); return ""; });
     }
 
     static void Say(Label label, string text, bool bad) => (label.ForeColor, label.Text) = (bad ? Bad : Mute, text);

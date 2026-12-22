@@ -98,6 +98,7 @@ app.MapPost("/api/login", async (Login login, HttpContext http) =>
     }
     var contractor = office ? null : await SqlStore.ContractorOf(database!, user);
     if (contractor == "") return Results.BadRequest(new[] { "نام کاربری شما به هیچ پیمانکاری وصل نیست. از دفتر بخواهید آن را تنظیم کند." });
+    if (database != null) await SqlStore.SignedIn(database, user, "اینترنت");
     var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, user), new("since", $"{since.Ticks}"), contractor == null ? new(ClaimTypes.Role, "office") : new("contractor", contractor)], BearerTokenDefaults.AuthenticationScheme);
     return Results.SignIn(new ClaimsPrincipal(identity));
 }).AllowAnonymous().RequireRateLimiting("login");

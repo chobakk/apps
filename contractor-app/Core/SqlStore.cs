@@ -24,8 +24,47 @@ public class SqlStore(string connectionString, string userName, string? contract
             // shortcut: office servers use their self-made certificate, so traffic is encrypted but the server is not proven; set to false once it has a real one.
             Encrypt = SqlConnectionEncryptOption.Mandatory, TrustServerCertificate = true,
         };
-        if (user != "") (builder.UserID, builder.Password) = (user, password);
+        if (user != "") (builder.UserID, builder.Password) = (user, user == Access.AdminLogin ? Passwords.Stretch(password) : password);
         return builder.ConnectionString;
+    }
+
+    /// <summary>The connection for what a person typed. "admin" is the administrator of the app, or else a login of that name.</summary>
+    public static Task<string> Resolve(string server, string database, string user, string password) => Run(async () =>
+    {
+        if (user.Equals(Access.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            var admin = ConnectionString(server, database, Access.AdminLogin, password);
+            await using var db = new SqlConnection(new SqlConnectionStringBuilder(admin) { InitialCatalog = "master" }.ConnectionString);
+            try
+            {
+                await db.OpenAsync();
+                return admin;
+            }
+            catch (SqlException e) when (e.Number == 18456) { }
+        }
+        return ConnectionString(server, database, user, password);
+    });
+
+    /// <summary>Writes a sign-in to the log of the access manager.</summary>
+    public static Task SignedIn(string connectionString, string user, string how) => Run(async () =>
+    {
+        await using var db = new SqlConnection(connectionString);
+        await db.OpenAsync();
+        return await Command(db, null, "IF OBJECT_ID(N'dbo.App_Log') IS NOT NULL INSERT dbo.App_Log (UserID, Event, Detail) VALUES (@user, @event, @how)", ("user", user), ("event", Access.SignIn), ("how", how)).ExecuteNonQueryAsync();
+    });
+
+    /// <summary>What the access manager allows this user. Read every time, so a change counts at once. A database from before it has no limits.</summary>
+    async Task<Dictionary<string, int>?> Rights()
+    {
+        await using var db = await Open();
+        return Access.Parse(await Command(db, null, """
+            IF OBJECT_ID(N'dbo.App_UserAccess') IS NOT NULL SELECT COALESCE(t.Rights, u.Rights) FROM dbo.App_UserAccess u LEFT JOIN dbo.App_Team t ON t.Name = u.Team WHERE u.UserID = @user
+            """, ("user", userName)).ExecuteScalarAsync());
+    }
+
+    async Task Need(string part, int level)
+    {
+        if (Access.Level(await Rights(), part) < level) throw new StoreException(level == 2 ? $"شما اجازه ورود داده در «{part}» را ندارید." : $"شما به «{part}» دسترسی ندارید.");
     }
 
     /// <summary>For the web service. SQL Server itself checks the password. True for the office, false for a contractor, null when it is wrong or the user belongs to neither role.</summary>
@@ -110,7 +149,7 @@ public class SqlStore(string connectionString, string userName, string? contract
     public Task ChangePassword(string oldPassword, string newPassword)
     {
         var user = new SqlConnectionStringBuilder(connectionString);
-        if (!user.IntegratedSecurity) user.Password = oldPassword;
+        if (!user.IntegratedSecurity) user.Password = user.UserID == Access.AdminLogin ? Passwords.Stretch(oldPassword) : oldPassword;
         return Passwords.Change(user.ConnectionString, newPassword);
     }
 
@@ -118,6 +157,7 @@ public class SqlStore(string connectionString, string userName, string? contract
 
     public Task<Lookups> GetLookups() => Run(async () =>
     {
+        var rights = await Rights();
         await using var db = await Open();
         await using var r = await Command(db, null, """
             SELECT JobID, COALESCE(JobTitleFA, JobTitleEN, ''), ISNULL(Department, ''), CAST(IIF(DirectIndirect = 'Direct', 1, 0) AS bit) FROM dbo.Tbl_JobTitle ORDER BY SortDep, SortJob, JobID;
@@ -134,11 +174,12 @@ public class SqlStore(string connectionString, string userName, string? contract
         await r.NextResultAsync();
         var uoms = await List(r, x => x.GetString(0).Trim());
         await r.NextResultAsync();
-        return new Lookups(jobs, machines, units, uoms) { Office = _contractor == null, Contractors = _contractor == null ? await List(r, x => x.GetString(0)) : [_contractor] };
+        return new Lookups(jobs, machines, units, uoms) { Rights = rights, Office = _contractor == null, Contractors = _contractor == null ? await List(r, x => x.GetString(0)) : [_contractor] };
     });
 
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to) => Run(async () =>
     {
+        await Need(Access.Daily, 1);
         await using var db = await Open();
         await using var r = await Command(db, null, $"""
             SELECT ReportDate, ISNULL(MAX(ReportNo), ''), SUM(Present * Mine) FROM (
@@ -154,6 +195,7 @@ public class SqlStore(string connectionString, string userName, string? contract
 
     public Task<DailyReport> Get(DateOnly date) => Run(async () =>
     {
+        await Need(Access.Daily, 1);
         await using var db = await Open();
         return await Load(db, null, date);
     });
@@ -210,6 +252,7 @@ public class SqlStore(string connectionString, string userName, string? contract
 
     public Task<DailyReport> Save(DailyReport report) => Run(async () =>
     {
+        await Need(Access.Daily, 2);
         await using var db = await Open();
         await using var tran = (SqlTransaction)await db.BeginTransactionAsync();
         Task<int> Exec(string sql, params (string, object?)[] values) => Command(db, tran, sql, values).ExecuteNonQueryAsync();
@@ -301,6 +344,7 @@ public class SqlStore(string connectionString, string userName, string? contract
     public Task<RowPage> GetRows(string table, string search, int skip, string sort = "") => Run(async () =>
     {
         var register = Allowed(table);
+        await Need(register.Module, 1);
         static string Column(Col c) => c.Side ? "o.[Contractor]" : $"t.[{c.Name}]";
         // The data uses Persian letters and Latin digits; keyboards differ.
         var term = Shamsi.Latin(search).Replace('ي', 'ی').Replace('ك', 'ک');
@@ -346,6 +390,7 @@ public class SqlStore(string connectionString, string userName, string? contract
     {
         var register = Registers.Find(table);
         if (_contractor != null && register.Owner == null && !Registers.Shared.Contains(table)) register = Allowed(table);
+        if (!Access.MayPick(await Rights(), table)) throw new StoreException("شما به این بخش دسترسی ندارید.");
         if (register.Label == null) return [];
         var where = _contractor == null || register.Owner == null && table != Registers.Contractors ? "1 = 1" : table == Registers.Contractors ? Same("t.ConName") : Mine(register);
         await using var db = await Open();
@@ -356,6 +401,7 @@ public class SqlStore(string connectionString, string userName, string? contract
     public Task SaveRows(string table, List<RowChange> changes) => Run(async () =>
     {
         var register = Allowed(table);
+        await Need(register.Module, 2);
         var pointing = Registers.All.SelectMany(r => r.Columns.Where(c => c.Ref == table).Select(c => $"EXISTS (SELECT 1 FROM dbo.{r.Name} WHERE [{c.Name}] = @id)")).ToList();
         await using var db = await Open();
         await using var tran = (SqlTransaction)await db.BeginTransactionAsync();

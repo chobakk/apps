@@ -40,6 +40,9 @@ partial class RegisterPage : Panel, IShortcuts
     /// <summary>The first load of the rows.</summary>
     public Task Loaded { get; private set; } = Task.CompletedTask;
 
+    /// <summary>A list nobody edits, or a user who may only look at it.</summary>
+    bool Locked => _register.ReadOnly || Access.Level(_lookups.Rights, _register.Module) < 2;
+
     public RegisterPage(IReportStore store, string module, Lookups lookups)
     {
         var registers = Registers.All.Where(r => r.Module == module && (lookups.Office || r.Open)).ToArray();
@@ -359,7 +362,7 @@ partial class RegisterPage : Panel, IShortcuts
     {
         foreach (var old in _table.Controls.Cast<Control>().ToList()) old.Dispose();
         var cols = _register.Columns;
-        _grid = EntryGrid.For(_lines, cols.Select((col, i) => new Column<Line>(col.Title, col.Weight, l => Show(col, l.Values[i]), _register.ReadOnly ? null : (l, text) =>
+        _grid = EntryGrid.For(_lines, cols.Select((col, i) => new Column<Line>(col.Title, col.Weight, l => Show(col, l.Values[i]), Locked ? null : (l, text) =>
         {
             if (Read(col, text.Trim()) is not { } value || !Registers.TryParse(col, value, out _)) return false;
             if (Show(col, value) != Show(col, l.Values[i])) l.Values[i] = value;
@@ -396,7 +399,7 @@ partial class RegisterPage : Panel, IShortcuts
     void UpdateState()
     {
         _state.Text = _dirty ? "ذخیره نشده" : "";
-        foreach (var button in new[] { _add, _remove, _undo, _save }) button.Visible = !_register.ReadOnly;
+        foreach (var button in new[] { _add, _remove, _undo, _save }) button.Visible = !Locked;
         _save.Enabled = _undo.Enabled = _dirty;
         _add.Enabled = _print.Enabled = !_loading;
         _excel.Enabled = !_loading && _total > 0;

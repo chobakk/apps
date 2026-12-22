@@ -94,7 +94,7 @@ class EntryGrid : DataGridView
         grid.MultiSelect = true;
         grid.KeyDown += (_, e) =>
         {
-            if (e.KeyData is not (Keys.Control | Keys.C or Keys.Control | Keys.X or Keys.Control | Keys.V or Keys.Delete) || grid.SelectedCells.Count == 0) return;
+            if (e.KeyData is not (Keys.Control | Keys.C or Keys.Control | Keys.X or Keys.Control | Keys.V or Keys.Delete) || grid.SelectedCells.Count == 0 || grid.ReadOnly && e.KeyData != (Keys.Control | Keys.C)) return;
             e.Handled = true;
             var selected = grid.SelectedCells.Cast<DataGridViewCell>().OrderBy(c => c.RowIndex).ThenBy(c => c.OwningColumn!.DisplayIndex).ToList();
             try
