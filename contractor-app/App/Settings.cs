@@ -23,6 +23,8 @@ class Settings
     public string User { get; set; } = "";
     /// <summary>The data file last used without a connection; empty before the first time.</summary>
     public string DataFile { get; set; } = "";
+    /// <summary>A contractor's computer: only the offline way in. Set by a login file of the office, taken back with the administrator's password.</summary>
+    public bool Locked { get; set; }
     public string Contractor { get; set; } = "";
     public string Project { get; set; } = "";
     public string Employer { get; set; } = "";

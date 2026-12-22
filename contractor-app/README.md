@@ -20,7 +20,11 @@ Everything goes through `IReportStore`. The login screen picks one:
 | بدون اتصال | `LocalStore`, one file on this computer | contractors, who send files |
 | داده نمونه | `SampleStore`, in memory | a look around |
 
-Without a connection, ورود opens the data file, or makes it the first time. It is `reports.json` in `%LocalAppData%\ContractorApp`, outside the program folder, which updates replace; another place or an existing file can be picked. A file that was used before and is gone is reported and not replaced by an empty one.
+Without a connection, a computer starts with a login file: the office makes one per contractor under خروجی فایل, ساخت فایل ورود پیمانکار. It is a `.gozaresh` file with the lists and the name and no work. Opening it makes the data file, lets the contractor choose the one user name and password of that computer, and locks the computer to بدون اتصال for that contractor. After a forgotten password, a newer login file for the same contractor allows a new choice and the reports stay; a used or older file, or one of another contractor, is refused. The administrator's first password (`ADMIN_HASH`) takes the lock off an office computer that was locked by mistake.
+
+The password is stored as a slow salted hash in the data file. It does not encrypt that file, login files are not signed, and the lock is only a setting of the app, so this keeps people apart who use the app and not someone who opens or edits the files.
+
+ It is `reports.json` in `%LocalAppData%\ContractorApp`, outside the program folder, which updates replace; another place or an existing file can be picked. A file that was used before and is gone is reported and not replaced by an empty one.
 
 Every person has a SQL Server login in the role `app_office` or `app_contractor`. The app stores no password. `Registers.cs` lists every table and column the register screens may touch; a new list is one entry there.
 

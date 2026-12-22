@@ -40,7 +40,7 @@ class ExportForm : Form
         Text = "خروجی گزارش‌ها";
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
         (Icon, RightToLeft, StartPosition, FormBorderStyle, MaximizeBox, MinimizeBox, ShowInTaskbar) = (AppIcon, RightToLeft.Yes, FormStartPosition.CenterParent, FormBorderStyle.FixedDialog, false, false, false);
-        ClientSize = new Size(S(400), S(312));
+        ClientSize = new Size(S(400), S(lookups.Office ? 420 : 312));
 
         void Place(Control c, int x, int y, int width, int height) { c.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(c); }
         var today = DateOnly.FromDateTime(DateTime.Today);
@@ -53,6 +53,7 @@ class ExportForm : Form
         var (fromField, toField) = (new Field(from), new Field(to));
         var message = new Label();
         var make = new ActionButton("ساخت فایل", Look.Primary);
+        var login = new ActionButton("ساخت فایل ورود پیمانکار");
         var close = new ActionButton("بستن");
         var progress = new ProgressBar { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
 
@@ -67,12 +68,20 @@ class ExportForm : Form
         Place(message, 32, 188, 336, 50);
         Place(make, 208, 254, 160, 34);
         Place(close, 32, 254, 160, 34);
+        if (lookups.Office)
+        {
+            Place(new Label { Text = "پیمانکار با فایل ورود، رمز خود را می‌سازد یا رمز فراموش‌شده را عوض می‌کند.", ForeColor = Mute }, 32, 306, 336, 50);
+            Place(login, 32, 364, 336, 34);
+        }
         (AcceptButton, CancelButton) = (make, close);
         FormClosing += (_, e) => e.Cancel = progress.Visible;
 
         void Show(string text, bool error) => (message.Text, message.ForeColor) = (text, error ? Bad : Ink);
 
-        make.Click += async (_, _) =>
+        make.Click += async (_, _) => await Make(false);
+        login.Click += async (_, _) => await Make(true);
+
+        async Task Make(bool forLogin)
         {
             fromField.Invalid = !Shamsi.TryParse(from.Text, out var first);
             toField.Invalid = !Shamsi.TryParse(to.Text, out var last);
@@ -83,32 +92,34 @@ class ExportForm : Form
             }
             Show("", false);
             var used = name.Text.Trim();
-            (make.Enabled, close.Enabled, progress.Visible) = (false, false, true);
+            (make.Enabled, login.Enabled, close.Enabled, progress.Visible) = (false, false, false, true);
             try
             {
                 var (data, days, rows) = await Task.Run(async () =>
                 {
-                    var made = await Exchange.Export(store, used, first, last);
+                    var made = await Exchange.Export(store, used, first, last, forLogin);
                     // Read back, so a file the office cannot open is never handed out.
                     var file = Exchange.Read(made);
                     return (made, file.Reports.Count, file.Tables.Values.Sum(t => t.Count));
                 });
-                using var save = new SaveFileDialog { Filter = ExchangeFiles.Filter, DefaultExt = "gozaresh", FileName = FileName(used, first, last) };
+                using var save = new SaveFileDialog { Filter = ExchangeFiles.Filter, DefaultExt = "gozaresh", FileName = forLogin ? $"فایل ورود {Safe(used)}.gozaresh" : FileName(used, first, last) };
                 if (save.ShowDialog(this) != DialogResult.OK) return;
                 await File.WriteAllBytesAsync(save.FileName, data);
                 Contractor = used;
-                Show(days + rows == 0 ? "فایل ذخیره شد. گزارش یا ردیفی نبود و فایل فقط فهرست‌ها را دارد." : Shamsi.Digits($"فایل با {days} گزارش و {rows} ردیف ذخیره شد."), false);
+                Show(forLogin ? $"فایل ورود «{used}» ذخیره شد. فقط به همین پیمانکار بدهید." : days + rows == 0 ? "فایل ذخیره شد. گزارش یا ردیفی نبود و فایل فقط فهرست‌ها را دارد." : Shamsi.Digits($"فایل با {days} گزارش و {rows} ردیف ذخیره شد."), false);
             }
             catch (StoreException e) { Show(e.Message, true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Show("فایل ذخیره نشد. فضای دیسک و دسترسی به پوشه را بررسی کنید.", true); }
-            finally { (make.Enabled, close.Enabled, progress.Visible) = (true, true, false); }
-        };
+            finally { (make.Enabled, login.Enabled, close.Enabled, progress.Visible) = (true, true, true, false); }
+        }
     }
+
+    static string Safe(string name) => string.Join('-', name.Split(Path.GetInvalidFileNameChars()));
 
     static string FileName(string contractor, DateOnly from, DateOnly to)
     {
         static string Date(DateOnly date) => Shamsi.Latin(Shamsi.Short(date)).Replace('/', '-');
-        return $"{string.Join('-', contractor.Split(Path.GetInvalidFileNameChars()))} {Date(from)} تا {Date(to)}.gozaresh";
+        return $"{Safe(contractor)} {Date(from)} تا {Date(to)}.gozaresh";
     }
 }
 
