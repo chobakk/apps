@@ -391,7 +391,7 @@ class ActionButton : Button
             return;
         }
         // Sign and caption are centred as one; the caption gets the free room on its far side, so it is never cut.
-        var right = box.Right - Math.Max(Ui.S(8), (box.Width - Ui.TextWidth(Text, font) - Ui.S(23)) / 2);
+        var right = box.Right - Math.Max(Ui.S(5), (box.Width - Ui.TextWidth(Text, font) - Ui.S(23)) / 2);
         Ui.DrawSign(g, _sign, new Rectangle(right - Ui.S(18), box.Y, Ui.S(18), box.Height), signInk);
         Ui.Text(g, Text, font, Rectangle.FromLTRB(box.X, box.Y, right - Ui.S(23), box.Bottom), ink, TextFormatFlags.Right);
     }

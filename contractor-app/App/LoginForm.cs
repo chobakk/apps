@@ -51,9 +51,9 @@ class LoginForm : Form
         Place(_error, 432, 48);
         Place(_enter, 482, 38);
         Place(_test, 482, 38);
-        _test.Width = TextWidth(_test.Text, Bold) + S(32);
-        foreach (var right in new[] { _sample, _unlock }) right.SetBounds(S(200), S(528), S(171), S(32));
-        foreach (var left in new[] { _setup, _reset }) left.SetBounds(S(29), S(528), S(171), S(32));
+        _test.Width = TextWidth(_test.Text, Bold) + S(46);
+        foreach (var right in new[] { _sample, _unlock }) right.SetBounds(S(194), S(528), S(177), S(32));
+        foreach (var left in new[] { _setup, _reset }) left.SetBounds(S(29), S(528), S(165), S(32));
         Controls.AddRange(_sample, _setup, _reset, _unlock);
         AcceptButton = _enter;
         ShowWhole(this, () => Task.CompletedTask);

@@ -268,7 +268,26 @@ class MainForm : Form
         });
     }
 
+    /// <summary>The old picture stays until the work is done, so that the page does not turn grey and back for a moment. Slow work shows the progress bar.</summary>
     async Task Busy(Func<Task> work)
+    {
+        var hold = !_still && InSight is { IsCompleted: true };
+        if (hold)
+        {
+            Redraw(_host, false);
+            _still = true;
+        }
+        var run = Run(work);
+        if (hold)
+        {
+            await Briefly(run);
+            _still = false;
+            Redraw(_host, true);
+        }
+        await run;
+    }
+
+    async Task Run(Func<Task> work)
     {
         _busy = true;
         _main.Enabled = false;
