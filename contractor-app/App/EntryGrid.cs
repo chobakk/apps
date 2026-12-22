@@ -57,7 +57,6 @@ class EntryGrid : DataGridView
             // Not a data source: rows measured before the grid is on screen would never find their text in one, and stay blank.
             if (column is DataGridViewComboBoxColumn list) list.Items.AddRange([.. choices[i]!]);
             (column.HeaderText, column.FillWeight, column.ReadOnly, column.SortMode) = (c.Header, c.Weight, c.Set == null, DataGridViewColumnSortMode.NotSortable);
-            if (c.Number) column.HeaderCell.Style.Alignment = column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.Columns.Add(column);
             // Dates, numbers and codes cannot wrap, so the longest one has to fit; only very long ones, such as file paths, are cut. A label has round ends, a count has the minus and the plus.
             var longest = rows.SelectMany(r => c.Get(r).Split((char[]?)null)).Distinct().OrderByDescending(word => word.Length).Take(10).Append("").Max(word => TextWidth(word, Bold));
@@ -174,7 +173,7 @@ class EntryGrid : DataGridView
                 e.Paint(e.CellBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.ContentForeground);
                 var text = $"{e.FormattedValue}";
                 var width = Math.Min(TextWidth(text, Small) + S(18), e.CellBounds.Width - S(6));
-                var label = new Rectangle(e.CellBounds.Right - width - S(8), e.CellBounds.Y + (e.CellBounds.Height - S(24)) / 2, width, S(24));
+                var label = new Rectangle(e.CellBounds.X + (e.CellBounds.Width - width) / 2, e.CellBounds.Y + (e.CellBounds.Height - S(24)) / 2, width, S(24));
                 Box(e.Graphics!, label, warm ? WarmPage : CoolPage, warm ? WarmPage : CoolPage, 24);
                 Ui.Text(e.Graphics!, text, Small, label, warm ? Warm : Cool);
                 e.Handled = true;
@@ -331,7 +330,7 @@ class EntryGrid : DataGridView
     protected static DataGridViewCellStyle Style(Color back, Color ink, Color selected) => new()
     {
         BackColor = back, ForeColor = ink, SelectionBackColor = selected, SelectionForeColor = ink, Font = Body,
-        Padding = new Padding(S(2), S(5), S(2), S(5)), Alignment = DataGridViewContentAlignment.MiddleLeft, WrapMode = DataGridViewTriState.True,
+        Padding = new Padding(S(2), S(5), S(2), S(5)), Alignment = DataGridViewContentAlignment.MiddleCenter, WrapMode = DataGridViewTriState.True,
     };
 }
 
