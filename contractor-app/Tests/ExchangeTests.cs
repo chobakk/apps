@@ -242,6 +242,17 @@ public class ExchangeTests : IDisposable
     }
 
     [Fact]
+    public async Task Local_file_is_made_once_and_a_missing_one_is_not_replaced()
+    {
+        Assert.Contains(LocalFile, Assert.Throws<StoreException>(() => LocalStore.Open(LocalFile, false)).Message);
+        Assert.False(File.Exists(LocalFile));
+        LocalStore.Open(LocalFile, true);
+        await LocalStore.Open(LocalFile, false).Save(Report(1));
+        // Asked to make a file that is already there, it opens that one.
+        Assert.Single(await LocalStore.Open(LocalFile, true).GetDays(First, Last));
+    }
+
+    [Fact]
     public async Task Failed_write_changes_neither_memory_nor_file()
     {
         var store = new LocalStore(LocalFile);

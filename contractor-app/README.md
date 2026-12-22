@@ -17,8 +17,10 @@ Everything goes through `IReportStore`. The login screen picks one:
 | Choice | Store | Used by |
 |---|---|---|
 | شبکه دفتر | `SqlStore` straight to SQL Server | the office |
-| بدون اتصال | `LocalStore`, one file on this computer | contractors without a connection, who send files |
+| بدون اتصال | `LocalStore`, one file on this computer | contractors, who send files |
 | داده نمونه | `SampleStore`, in memory | a look around |
+
+Without a connection, ورود opens the data file, or makes it the first time. It is `reports.json` in `%LocalAppData%\ContractorApp`, outside the program folder, which updates replace; another place or an existing file can be picked. A file that was used before and is gone is reported and not replaced by an empty one.
 
 Every person has a SQL Server login in the role `app_office` or `app_contractor`. The app stores no password. `Registers.cs` lists every table and column the register screens may touch; a new list is one entry there.
 

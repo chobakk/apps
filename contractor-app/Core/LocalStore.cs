@@ -44,12 +44,21 @@ public class LocalStore : IReportStore
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
         catch (JsonException e)
         {
-            throw new StoreException($"فایل اطلاعات این رایانه خراب است و دست‌نخورده باقی ماند. آن را با نسخه پشتیبان جایگزین کنید یا به جای دیگری ببرید:\n{path}", e);
+            throw new StoreException($"فایل اطلاعات خراب است و دست‌نخورده باقی ماند. نسخه پشتیبان یا فایل دیگری انتخاب کنید:\n{path}", e);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new StoreException($"فایل اطلاعات این رایانه خوانده نشد:\n{path}", e);
         }
+    }
+
+    /// <summary>For the login window. A file that should be there and is not is reported, and never replaced by an empty one.</summary>
+    public static LocalStore Open(string path, bool create)
+    {
+        if (!create && !File.Exists(path)) throw new StoreException($"فایل اطلاعات پیدا نشد یا در دسترس نیست. آن را به جای خود برگردانید یا فایل دیگری انتخاب کنید:\n{path}");
+        var store = new LocalStore(path);
+        if (create && !File.Exists(path)) store.SetLookups(store.Lookups);
+        return store;
     }
 
     public void SetLookups(Lookups lookups, Dictionary<string, List<Choice>>? choices = null)

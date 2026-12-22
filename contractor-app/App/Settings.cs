@@ -9,7 +9,7 @@ class Settings
     static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ContractorApp");
     static readonly string FilePath = Path.Combine(Folder, "settings.json");
 
-    /// <summary>Reports of a computer that works without a connection.</summary>
+    /// <summary>Where the data of a computer without a connection goes, unless the user picks another place.</summary>
     public static readonly string LocalData = Path.Combine(Folder, "reports.json");
     public static readonly Settings Current = Load();
     /// <summary>The first password of the administrator, hashed; put in by release.sh and never in the source. Null in a build without it.</summary>
@@ -21,6 +21,8 @@ class Settings
     public string Server { get; set; } = "";
     public string Database { get; set; } = "";
     public string User { get; set; } = "";
+    /// <summary>The data file last used without a connection; empty before the first time.</summary>
+    public string DataFile { get; set; } = "";
     public string Contractor { get; set; } = "";
     public string Project { get; set; } = "";
     public string Employer { get; set; } = "";

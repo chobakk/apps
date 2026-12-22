@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Data;
 using ContractorApp.Core;
 using Microsoft.Data.Sql;
+using Velopack.Locators;
 using static ContractorApp.App.Ui;
 
 namespace ContractorApp.App;
@@ -18,6 +19,9 @@ class LoginForm : Form
     readonly FlowLayoutPanel _modes = new() { WrapContents = false };
     TextBox _password = new();
     int _y;
+    /// <summary>The data file for working without a connection, and whether signing in may make it.</summary>
+    string _file;
+    bool _new;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public MainForm? Main { get; private set; }
@@ -47,6 +51,7 @@ class LoginForm : Form
         AcceptButton = _enter;
         ShowWhole(this, () => Task.CompletedTask);
 
+        (_file, _new) = _settings.DataFile == "" ? (Settings.LocalData, true) : (_settings.DataFile, false);
         if (_settings.Mode != Offline) _settings.Mode = Office;
         foreach (var (mode, name) in new[] { (Office, "شبکه دفتر"), (Offline, "بدون اتصال") })
         {
@@ -80,10 +85,20 @@ class LoginForm : Form
         foreach (var old in _fields.Controls.Cast<Control>().ToList()) old.Dispose();
         if (mode == Offline)
         {
+            var path = Input("فایل اطلاعات روی این رایانه", _file, _ => { }, 0);
+            // Two lines, so that the end of a long path shows too.
+            (path.ReadOnly, path.Multiline, path.Parent!.Height) = (true, true, S(60));
+            _y += 24;
+            var (existing, fresh) = (new ActionButton("انتخاب فایل موجود"), new ActionButton("فایل تازه در جای دیگر"));
+            existing.SetBounds(S(172), S(_y), S(164), S(36));
+            fresh.SetBounds(0, S(_y), S(164), S(36));
+            existing.Click += (_, _) => Choose(new OpenFileDialog());
+            fresh.Click += (_, _) => Choose(new SaveFileDialog { OverwritePrompt = false, FileName = Path.GetFileName(Settings.LocalData) });
+            _fields.Controls.AddRange(existing, fresh);
             _fields.Controls.Add(new Label
             {
-                Dock = DockStyle.Fill, ForeColor = Mute,
-                Text = "گزارش‌ها روی همین رایانه نگه‌داری می‌شوند.\n\nبار اول فایلی را که دفتر فرستاده است با «ورود فایل» باز کنید تا فهرست مشاغل و ماشین‌آلات بیاید. سپس گزارش‌ها را با «خروجی فایل» برای دفتر بفرستید.",
+                Bounds = new(0, S(_y + 48), S(336), S(150)), ForeColor = Mute,
+                Text = (File.Exists(_file) ? "با «ورود» همین فایل باز می‌شود." : _new ? "این فایل هنوز نیست و با «ورود» ساخته می‌شود." : "این فایل پیدا نشد.") + "\n\nبار اول فایلی را که دفتر فرستاده است با «ورود فایل» باز کنید تا فهرست مشاغل و ماشین‌آلات بیاید. سپس گزارش‌ها را با «خروجی فایل» برای دفتر بفرستید.",
             });
             return;
         }
@@ -92,6 +107,24 @@ class LoginForm : Form
         _password = Input("رمز عبور", "", _ => { }, 128);
         _password.UseSystemPasswordChar = true;
         Pick("نام پایگاه داده", "فهرست", _settings.Database, v => _settings.Database = v, FindDatabases);
+    }
+
+    void Choose(FileDialog dialog)
+    {
+        using (dialog)
+        {
+            (dialog.Filter, dialog.DefaultExt) = ("فایل اطلاعات (*.json)|*.json", "json");
+            if (Directory.Exists(Path.GetDirectoryName(_file))) dialog.InitialDirectory = Path.GetDirectoryName(_file);
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            // An update replaces this folder and uninstalling deletes it.
+            if (VelopackLocator.Current.RootAppDir is { } program && Path.GetFullPath(dialog.FileName).StartsWith(Path.TrimEndingDirectorySeparator(program) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                Say("پوشه برنامه با هر به‌روزرسانی عوض می‌شود و فایل در آن از بین می‌رود. جای دیگری را انتخاب کنید.", Bad);
+                return;
+            }
+            (_file, _new) = (dialog.FileName, !File.Exists(dialog.FileName));
+        }
+        Show(Offline);
     }
 
     TextBox Input(string caption, string value, Action<string> set, int max)
@@ -163,7 +196,9 @@ class LoginForm : Form
         {
             if (_settings.Mode == Offline)
             {
-                await Finish(new LocalStore(Settings.LocalData), "بدون اتصال", "این رایانه");
+                var store = LocalStore.Open(_file, _new);
+                (_settings.DataFile, _new) = (_file, false);
+                await Finish(store, "بدون اتصال", "این رایانه");
                 return;
             }
             if (!HasServer()) return;
