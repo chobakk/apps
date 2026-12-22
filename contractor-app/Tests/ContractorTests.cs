@@ -1,12 +1,6 @@
-using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Text.Json;
 using ContractorApp.Core;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 
-/// <summary>What one contractor can reach of the others, asked of the store directly and through the web service.</summary>
+/// <summary>What one contractor can reach of the others, asked of the store.</summary>
 public class ContractorTests : OldDatabase
 {
     static readonly DateOnly Day = new(2090, 1, 1);
@@ -182,57 +176,5 @@ public class ContractorTests : OldDatabase
         var both = new[] { await Exchange.CompareRows(office, file), await Exchange.CompareRows(office, file) };
         foreach (var rows in both) await Exchange.ApplyRows(office, file, rows);
         Assert.Single(await All(office, "Tbl_DCC"));
-    }
-
-    [SqlFact]
-    public async Task Web_service_takes_the_contractor_from_the_login()
-    {
-        await Prepare();
-        var third = _off;
-        await using (var old = new OldSystem(To(_new)))
-        {
-            await Sql("master", $"DROP LOGIN {_off}");
-            await old.SaveUser(_user, "password-1", null);
-            await old.SaveUser(third, "password-2", "Alpha");
-        }
-        await using var app = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("ConnectionStrings:Database", To(_new, _user, "password-1")));
-        async Task<HttpClient> Client(string user, string password)
-        {
-            var http = app.CreateClient();
-            var token = await (await http.PostAsJsonAsync("/api/login", new Login(user, password))).Content.ReadFromJsonAsync<JsonElement>();
-            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.GetProperty("accessToken").GetString());
-            return http;
-        }
-        var (office, alpha) = (await Client(_user, "password-1"), await Client(third, "password-2"));
-        await As("Beta").SaveRows("Tbl_DCC", [new(0, "", Values("Tbl_DCC", "BETA-1"))]);
-        await As("Beta").Save(Report("b", 5));
-
-        Assert.Equal(1, (await office.GetFromJsonAsync<RowPage>("/api/tables/Tbl_DCC", Rules.Json))!.Total);
-        Assert.Equal(0, (await alpha.GetFromJsonAsync<RowPage>("/api/tables/Tbl_DCC", Rules.Json))!.Total);
-        Assert.Empty((await alpha.GetFromJsonAsync<DailyReport>("/api/reports/2090-01-01", Rules.Json))!.Narratives);
-        Assert.Equal(HttpStatusCode.BadRequest, (await alpha.GetAsync("/api/tables/Tbl_Person")).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await alpha.GetAsync("/api/tables/Stock")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await alpha.PostAsJsonAsync("/api/tables/Tbl_DCC", new[] { new RowChange(0, "", Values("Tbl_DCC", "A-1", "", "", "", "", "", "", "Beta")) })).StatusCode);
-        Assert.Equal("Alpha", (await All(As(null), "Tbl_DCC"))[0].Values[7]);
-        Assert.Equal(HttpStatusCode.BadRequest, (await alpha.PostAsJsonAsync("/api/tables/Tbl_DCC", new RowChange?[] { null })).StatusCode);
-
-        // Blocking, and every other change of a login, ends what it signed in to before; a later sign-in works.
-        await using (var old = new OldSystem(To(_new)))
-        {
-            await old.SetActive(third, false);
-            Assert.Equal(HttpStatusCode.Unauthorized, (await alpha.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await office.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
-            await old.SetActive(third, true);
-            Assert.Equal(HttpStatusCode.Unauthorized, (await alpha.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
-            alpha = await Client(third + " ", "password-2");
-            Assert.Equal(HttpStatusCode.OK, (await alpha.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
-            await old.SaveUser(third, "password-2", "Beta");
-            Assert.Equal(HttpStatusCode.Unauthorized, (await alpha.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
-        }
-        foreach (var name in new[] { "sa", "SA ", new string('q', 200) })
-            Assert.Equal(HttpStatusCode.Unauthorized, (await app.CreateClient().PostAsJsonAsync("/api/login", new Login(name, "Wrong-pass-1"))).StatusCode);
-
-        await Sql(_new, "DELETE App_UserContractor");
-        Assert.Equal(HttpStatusCode.BadRequest, (await app.CreateClient().PostAsJsonAsync("/api/login", new Login(third, "password-2"))).StatusCode);
     }
 }

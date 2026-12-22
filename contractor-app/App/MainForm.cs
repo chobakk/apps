@@ -400,7 +400,7 @@ class MainForm : Form
             modules.Controls.Add(module);
         }
 
-        var user = new Card { Dock = DockStyle.Bottom, Height = S(174 + (_store is IAccount ? 34 : 0) + (_store is SqlStore ? 34 : 0)), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
+        var user = new Card { Dock = DockStyle.Bottom, Height = S(174 + (_store is SqlStore ? 68 : 0)), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = NavHigh };
         void Action(string text, Action click)
         {
@@ -410,7 +410,7 @@ class MainForm : Form
         }
         Action(Ui.Dark ? "پوسته روشن" : "پوسته تیره", () => BeginInvoke(() => SwitchTheme(!Ui.Dark)));
         if (_store is SqlStore) Action("مدیریت دسترسی", async () => { if (!_busy) await AccessForm.Open(this); });
-        if (_store is IAccount account) Action("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) SignOut(); });
+        if (_store is SqlStore account) Action("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) SignOut(); });
         Action("خروج و تغییر کاربر", () => { if (!_busy && MayLeave()) SignOut(); });
         Action("درباره برنامه", About);
         user.Controls.Add(actions);

@@ -273,18 +273,15 @@ class PersonForm : RightsForm
 
     readonly OldSystem _system;
     readonly List<Person> _taken;
-    readonly TextBox _id = new() { BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = 20 }, _password = new() { BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = 128 },
-        _contractor = new() { BorderStyle = BorderStyle.None, MaxLength = 50 };
-    readonly ComboBox _kind = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat }, _team = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
+    readonly TextBox _id = new() { BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = 20 }, _password = new() { BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = 128 };
+    /// <summary>Null for the office. Logins made for contractors by an earlier version stay what they are.</summary>
+    readonly string? _contractor;
+    readonly ComboBox _team = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
 
-    public PersonForm(OldSystem system, Person? person, List<Team> teams, List<Person> people) : base(person == null ? "فرد تازه" : $"ویرایش {person.Id}", person?.Grant?.Rights ?? [], 248)
+    public PersonForm(OldSystem system, Person? person, List<Team> teams, List<Person> people) : base(person == null ? "فرد تازه" : $"ویرایش {person.Id}", person?.Grant?.Rights ?? [], 176)
     {
         (_system, _taken) = (system, person == null ? people : []);
-        (_id.Text, _id.ReadOnly, _contractor.Text) = (person?.Id ?? "", person != null, person?.Contractor ?? "");
-        _kind.Items.AddRange(["دفتر", "پیمانکار"]);
-        _kind.SelectedIndexChanged += (_, _) => _contractor.Enabled = _kind.SelectedIndex == 1;
-        _kind.SelectedIndex = person?.Office == false ? 1 : 0;
-        _contractor.Enabled = _kind.SelectedIndex == 1;
+        (_id.Text, _id.ReadOnly, _contractor) = (person?.Id ?? "", person != null, person is { Office: false } ? person.Contractor : null);
         _team.Items.AddRange([Everything, ByHand, .. teams.Select(t => t.Name)]);
 
         var make = new ActionButton("ساخت رمز");
@@ -292,9 +289,7 @@ class PersonForm : RightsForm
         Row("نام کاربری", _id, 344, 20, 152);
         Row(person == null ? "رمز عبور" : "رمز تازه (خالی: بدون تغییر)", _password, 112, 20, 220);
         Place(make, 24, 44, 82, 36);
-        Row("نوع", _kind, 344, 92, 152);
-        Row("نام پیمانکار، مثل فهرست پیمانکاران", _contractor, 24, 92, 308);
-        Row("تیم یا دسترسی", _team, 24, 164, 472);
+        Row("تیم یا دسترسی", _team, 24, 92, 472);
         _team.SelectedIndexChanged += (_, _) => ShowRights(_team.SelectedIndex switch
         {
             0 => Access.Parts.ToDictionary(p => p, _ => 2),
@@ -305,6 +300,6 @@ class PersonForm : RightsForm
     }
 
     protected override Task Save() => _taken.Exists(p => p.Id.Equals(_id.Text.Trim(), StringComparison.OrdinalIgnoreCase))
-        ? throw new StoreException("این نام کاربری هست. همان فرد را ویرایش کنید.") : _system.SaveUser(_id.Text, _password.Text, _kind.SelectedIndex == 0 ? null : _contractor.Text,
+        ? throw new StoreException("این نام کاربری هست. همان فرد را ویرایش کنید.") : _system.SaveUser(_id.Text, _password.Text, _contractor,
         new(_team.SelectedIndex > 1 ? (string)_team.SelectedItem! : null, _team.SelectedIndex == 1 ? Rights : null));
 }

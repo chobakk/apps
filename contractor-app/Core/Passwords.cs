@@ -3,14 +3,6 @@ using Microsoft.Data.SqlClient;
 
 namespace ContractorApp.Core;
 
-/// <summary>A store whose user signed in with a password of their own.</summary>
-public interface IAccount
-{
-    Task ChangePassword(string oldPassword, string newPassword);
-}
-
-public record PasswordChange(string Old, string New);
-
 public static class Passwords
 {
     public const string Rule = "رمز عبور باید ۸ تا ۱۲۸ نویسه باشد، فقط عدد یا یک نویسه تکراری نباشد و نام کاربری در آن نباشد.";

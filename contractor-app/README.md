@@ -7,9 +7,8 @@ Windows app for contractors' daily site reports, warehouse, invoices, piping and
 | Folder | What it is |
 |---|---|
 | `App` | The Windows app (WinForms, .NET 10) |
-| `Api` | The web service for people outside the office network (ASP.NET Core) |
 | `Core` | Data model, rules, the SQL Server, local and sample stores, exchange files, import from the old system, print pages |
-| `Tests` | Tests for `Core` and `Api` |
+| `Tests` | Tests for `Core` |
 
 ## How it gets its data
 
@@ -17,7 +16,6 @@ Everything goes through `IReportStore`. The login screen picks one:
 
 | Choice | Store | Used by |
 |---|---|---|
-| اینترنت | `ApiClient` to the web service, HTTPS only | contractors on site |
 | شبکه دفتر | `SqlStore` straight to SQL Server | the office |
 | بدون اتصال | `LocalStore`, one file on this computer | contractors without a connection, who send files |
 | داده نمونه | `SampleStore`, in memory | a look around |
@@ -28,8 +26,7 @@ Every person has a SQL Server login in the role `app_office` or `app_contractor`
 
 The office sees everything, unless the access manager says otherwise. A contractor sees, adds, changes and deletes only their own rows, in the daily report and in the registers marked `Open` in `Registers.cs` (goods received, goods lent, invoices with their lines and take-off, fit-up, welds, welders, documents).
 
-- `SqlStore` puts this limit into every query, whatever the caller asks for. Logins in `app_contractor` have no right on any table: they only prove the password to the web service, which looks up their contractor in `App_UserContractor`. So contractors always sign in with اینترنت, also inside the office.
-- Blocking someone, or giving them another password, role or contractor, ends their internet sign-ins at once (`App_AccessChange`). A database from an earlier version gets that table with the next import, saved user or blocked account; the web service refuses to work until then.
+- `SqlStore` puts this limit into every query, whatever the caller asks for. The app itself always signs in as the office: contractors have no access to the server and work with بدون اتصال. Logins that an earlier version made for contractors (`app_contractor`, `App_UserContractor`) have no right on any table and are refused.
 - A row belongs to the contractor named in it (`Owner` in `Registers.cs`). Tables of the old system without such a column get it from `App_Owner`. Rows brought over from the old system without a name stay with the office until someone there fills in the پیمانکار column.
 - On a day shared by several contractors, the first report sets the report number and weather and only the office changes them later. Notes are for the office only.
 
@@ -37,7 +34,7 @@ The office sees everything, unless the access manager says otherwise. A contract
 
 مدیریت دسترسی, under the user's name for people signed in through شبکه دفتر, asks for the administrator: user `admin` with their password, or an empty name on a computer whose Windows account is a SQL Server administrator. It holds people, teams and a log of sign-ins and changes. A person has every right, the rights of a team, or rights of their own: each part of the app is hidden, only looked at, or open for entering data.
 
-- `SqlStore` reads the rights at every call, so a change counts at once, also through the web service. The office connects to SQL Server itself, so the same rights are also `DENY` on the person's own login, and no ordinary login can write the tables that hold them (`App_Team`, `App_UserAccess`).
+- `SqlStore` reads the rights at every call, so a change counts at once. The office connects to SQL Server itself, so the same rights are also `DENY` on the person's own login, and no ordinary login can write the tables that hold them (`App_Team`, `App_UserAccess`).
 - `admin` is the SQL Server login `app_admin`: owner of this one database and allowed to make logins, but no server administrator. It is made when a SQL Server administrator runs راه‌اندازی پایگاه داده or opens the access manager with their own account. After that its password is changed in the app, with تغییر رمز عبور, and a new release does not set it back.
 - Its first password is built into the app as a hash, `ADMIN_HASH`, which is never in this repository. `./admin-hash.py` asks for the password and prints it. Everyone can download the app and try to guess the password from that hash, so `Passwords.Stretch` makes each guess slow; only a long password is safe.
 
@@ -56,11 +53,10 @@ Needs the .NET 10 SDK. The app needs Windows.
 ```
 dotnet run --project App
 dotnet publish App -c Release -r win-x64 -o out     # the one ContractorApp.exe
-dotnet run --project Api --urls http://localhost:5080 --environment Development     # sample data, login demo / demo
 dotnet test Tests
 ```
 
-The web service reads its database from the environment variable `ConnectionStrings__Database` and does not start without it outside Development. Use a login in `app_office`, never an administrator. SQL Server itself must not be reachable from the internet.
+SQL Server must not be reachable from the internet.
 
 Tests against a real server run only when these are set, and only a throwaway server should be used:
 
@@ -79,7 +75,7 @@ On the login screen, شبکه دفتر, then راه‌اندازی پایگاه 
 
 ## Updates and releases
 
-The installed app looks for a newer version at every start, downloads it in the background and installs it at the next start ([Velopack](https://velopack.io)). It asks the public repository in `Core/Updates.cs` first. If GitHub fails, it asks the web service, which copies the newest version from GitHub every hour. The office server therefore needs to reach GitHub; if it cannot, copy the newest `.nupkg` files and `releases.win.json` from `Releases/` into `C:\ProgramData\ContractorApp\updates` by hand. `Updates__Folder` moves that folder.
+The installed app looks for a newer version at every start, downloads it in the background and installs it at the next start ([Velopack](https://velopack.io)). It asks the public repository in `Core/Updates.cs`. Where GitHub is blocked, run the newest `ContractorApp.Desktop-win-Setup.exe` by hand; data and settings stay.
 
 ```
 ADMIN_HASH=... ./release.sh 1.2.0                         # builds Releases/, publishes nothing

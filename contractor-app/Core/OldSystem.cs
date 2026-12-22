@@ -195,7 +195,6 @@ public partial class OldSystem(string connectionString, string? adminHash = null
         if (grant != null) await SetAccess(c, id, grant);
         // Also without a grant: a login that was made again has lost its own refusals.
         await Deny(c, id);
-        await EndSessions(c, id);
         await Log(c, "کاربر", $"{id}: {(office ? "دفتر" : contractor!.Trim())}{(password == "" ? "" : "، رمز تازه")}{(grant == null ? "" : $"، {grant.Team ?? (grant.Rights == null ? "دسترسی کامل" : Say(grant.Rights))}")}");
         return true;
     });
@@ -220,13 +219,9 @@ public partial class OldSystem(string connectionString, string? adminHash = null
     {
         if (await Owner(c, id) != Account.Ours) throw new StoreException($"نام کاربری «{id}» متعلق به این سامانه نیست.");
         await Exec(c, $"ALTER LOGIN {Name(id)} {(active ? "ENABLE" : "DISABLE")}");
-        await EndSessions(c, id);
         await Log(c, "کاربر", $"{id}: {(active ? "باز شد" : "بسته شد")}");
         return true;
     });
-
-    /// <summary>The web service refuses every sign-in of this user from before now.</summary>
-    static Task EndSessions(SqlConnection c, string id) => Exec(c, "DELETE dbo.App_AccessChange WHERE UserID = @id; INSERT dbo.App_AccessChange (UserID, At) VALUES (@id, SYSUTCDATETIME())", ("@id", id));
 
     public async ValueTask DisposeAsync()
     {
@@ -269,7 +264,7 @@ public partial class OldSystem(string connectionString, string? adminHash = null
 
     /// <summary>
     /// Who owns which row, and who works for whom; also brings a database made by an earlier version up to date.
-    /// Contractors' logins get no right on any table: they only prove the password, and the web service, which knows their contractor, reads for them.
+    /// Contractors' logins get no right on any table: contractors work without a connection, and the office brings their files in.
     /// </summary>
     static Task Upgrade(SqlConnection c) => Exec(c, $"""
         IF OBJECT_ID(N'dbo.App_Owner') IS NULL
@@ -278,7 +273,6 @@ public partial class OldSystem(string connectionString, string? adminHash = null
             CREATE UNIQUE INDEX App_Owner_Key ON dbo.App_Owner (TableName, RowKey) WHERE RowKey IS NOT NULL;
             CREATE TABLE dbo.App_UserContractor (UserID nvarchar(128) NOT NULL PRIMARY KEY, Contractor nvarchar(50) NOT NULL);
         END;
-        IF OBJECT_ID(N'dbo.App_AccessChange') IS NULL CREATE TABLE dbo.App_AccessChange (UserID nvarchar(128) NOT NULL PRIMARY KEY, At datetime2 NOT NULL);
         IF OBJECT_ID(N'dbo.App_UserAccess') IS NULL
         BEGIN
             CREATE TABLE dbo.App_Team (Name nvarchar(50) NOT NULL PRIMARY KEY, Rights nvarchar(1000) NOT NULL);
@@ -291,7 +285,6 @@ public partial class OldSystem(string connectionString, string? adminHash = null
         GRANT INSERT ON dbo.App_Log TO {Office};
         GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.App_Owner TO {Office};
         GRANT SELECT ON dbo.App_UserContractor TO {Office};
-        GRANT SELECT ON dbo.App_AccessChange TO {Office};
         {string.Join("\n", Daily.Keys.Append("App_Comments").Concat(Lookups).Select(table => $"REVOKE ALL ON dbo.{table} FROM {Contractor};"))}
         """);
 

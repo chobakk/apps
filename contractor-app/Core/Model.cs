@@ -88,7 +88,6 @@ public record Lookups(List<JobTitle> JobTitles, List<Machine> Machines, List<str
 }
 
 public record DaySummary(DateOnly ReportDate, string ReportNo, int Present);
-public record Login(string UserId, string Password);
 
 public class StoreException(string message, Exception? inner = null) : Exception(message, inner);
 public class ConflictException() : StoreException("کاربر دیگری همین داده را تغییر داده است. آن را دوباره باز کنید و تغییرات خود را وارد کنید.");
