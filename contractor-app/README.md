@@ -43,6 +43,10 @@ The office sees everything, unless the access manager says otherwise. A contract
 
 ## Printouts
 
+بانک گزارش روزانه is a search over the daily reports of a period of up to a year, by any text in them, the contractor or the person who typed them. One, some or all found days can be printed or saved as PDF or Excel. The Excel file can be filled in and read back: each day in it is compared with the stored one, a new day is added, and a day that differs is replaced only when someone chooses so. An Excel file made by a contractor carries the name of the contractor, so the files of several contractors add up to one day: each adds or replaces only its own rows, and the number, weather and notes the office already has for the day stay. A contractor who works offline first reads in one file from the office (خروجی فایل), which brings the lists and the name; without it there is no Excel export. PDF files are made by Edge or Chrome, run unseen by the app. Names of people who typed in this app show up once a SQL Server administrator has run the setup or opened the access manager with this version; until then their login shows.
+
+A daily report without a number gets one from its date: every calendar day counts one up, and the text in front and the starting point come from the numbers of the nearest days in the database (`Rules.NumberFor`). The first number ever is typed. It is only proposed until the day is saved, and can be changed.
+
 `Reports.cs` holds the printouts of the old program: activities, machinery and goods for a period, and the eleven invoice sheets. Sheet 07 is filled from goods received, since the old program had no table for it. The project, employer and contractor names on the sheets are typed under سربرگ and stay on that computer.
 
 ## Exchange files

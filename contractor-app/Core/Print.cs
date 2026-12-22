@@ -5,7 +5,13 @@ namespace ContractorApp.Core;
 /// <summary>Complete HTML pages that open the print dialog of the browser. Font is Vazirmatn as base64; without it Tahoma is used.</summary>
 public static class Print
 {
-    public static string Report(DailyReport report, Lookups lookups, string? font = null)
+    /// <summary>Each day starts on a page of its own.</summary>
+    public static string Report(List<DailyReport> reports, Lookups lookups, string? font = null) =>
+        Page(reports.Count == 1 ? Title(reports[0]) : "گزارش روزانه", "portrait", font, string.Concat(reports.Select(r => $"<div class=\"day\">{Day(r, lookups)}</div>")));
+
+    static string Title(DailyReport report) => report.ReportNo == "" ? "گزارش روزانه" : $"گزارش روزانه شماره {report.ReportNo}";
+
+    static string Day(DailyReport report, Lookups lookups)
     {
         var weather = report.Weather;
         var jobs = lookups.JobTitles.ToDictionary(j => j.Id);
@@ -14,8 +20,8 @@ public static class Print
         var tools = report.Machinery.FindAll(m => m.DayQty + m.NightQty + m.IdleQty + m.RepairQty > 0);
         var direct = people.FindAll(m => jobs.TryGetValue(m.JobId, out var job) && job.Direct);
 
-        return Page("گزارش روزانه", "portrait", font, $"""
-            <h1>گزارش روزانه</h1>
+        return $"""
+            <h1>{Text(Title(report))}</h1>
             <table class="facts"><tr>{Fact("تاریخ", Shamsi.Long(report.ReportDate))}{Fact("شماره گزارش", report.ReportNo)}{Fact("شیفت کاری", weather.WorkShift)}{Fact("وضعیت هوا", weather.SiteStatus)}{Fact("کمینه دما", Shamsi.Digits($"{weather.TempMin}"))}{Fact("بیشینه دما", Shamsi.Digits($"{weather.TempMax}"))}</tr></table>
             <h2>فعالیت‌ها</h2>
             {Grid([("ردیف", 5), ("وضعیت", 8), ("واحد", 9), ("فعالیت", 13), ("شرح", 24), ("تگ", 7), ("المان", 9), ("محور", 6), ("مقدار", 7), ("یکا", 9), ("پیمانکار جزء", 13)],
@@ -37,7 +43,7 @@ public static class Print
             <h2>یادداشت‌ها</h2>
             <table class="notes">{Note("مسائل کارفرما", report.Comments.Client)}{Note("مسائل پیمانکار", report.Comments.Contractor)}{Note("ایمنی (HSE)", report.Comments.Hse)}</table>
             <table class="signs"><tr><td>تهیه‌کننده</td><td>تاییدکننده</td><td>کارفرما</td></tr></table>
-            """);
+            """;
 
         static string Fact(string name, string value) => $"<td><small>{name}</small>{Text(value)}</td>";
         static string Note(string name, string text) => $"<tr><th>{name}</th><td>{Text(text)}</td></tr>";
@@ -77,6 +83,9 @@ public static class Print
         static string Line(string[] cells, string kind) => $"<tr{kind}>{string.Concat(cells.Select(c => $"<td>{Text(c)}</td>"))}</tr>\n";
     }
 
+    /// <summary>For a page that is not meant to be printed at once.</summary>
+    public const string OnOpen = " onload=\"document.fonts.ready.then(() => window.print())\"";
+
     static string Page(string title, string orientation, string? font, string body, bool english = false) => $$"""
         <!DOCTYPE html>
         <html {{(english ? "lang=\"en\" dir=\"ltr\"" : "lang=\"fa\" dir=\"rtl\"")}}>
@@ -97,6 +106,7 @@ public static class Print
         /* Latin codes inside a Persian page keep their own reading direction. */
         th, td { border: .5pt solid #000; padding: .6mm 1mm; text-align: start; vertical-align: top; overflow-wrap: anywhere; unicode-bidi: plaintext; }
         thead th, .sum td { border-width: 1pt .5pt; font-weight: bold; }
+        .day + .day { break-before: page; }
         .wide { font-size: 7pt; }
         .facts small { display: block; font-size: 7.5pt; }
         .pair { display: flex; gap: 4mm; align-items: flex-start; }
@@ -107,7 +117,7 @@ public static class Print
         .signs td { height: 24mm; text-align: center; }
         </style>
         </head>
-        <body onload="document.fonts.ready.then(() => window.print())">
+        <body{{OnOpen}}>
         {{body}}
         </body>
         </html>

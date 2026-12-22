@@ -192,6 +192,10 @@ public class OldSystemTests : OldDatabase
         day.Narratives[0].Qty = 10;
         await store.Save(day);
         Assert.Equal(10m, await Sql(_old, "SELECT Qty FROM Tbl_Narrative WHERE ID = 1", _taken, "Another-login-1"));
+        Assert.Equal("R3", await store.GetNumber(new(2026, 1, 3)));
+        // The old program stores the name, this one the login; both show as the name.
+        await Sql(_old, "UPDATE Tbl_Narrative SET UserData = N'همکار' WHERE ID = 2");
+        Assert.Equal("نمونه ۱، همکار", Assert.Single(await store.GetDays(day.ReportDate, day.ReportDate)).People);
 
         // Again, with somebody new and a changed password in the old program: only the new person is added.
         await Sql(_old, $"INSERT Tbl_Contractor (ConName) VALUES ('c'); UPDATE Tbl_Users SET Pass = 'other-1' WHERE UserID = '{_user}'; DELETE Tbl_Users WHERE UserID = '{_off}'; DROP USER {_off}; DROP LOGIN {_off}; INSERT Tbl_Users (UserID, UserName, Pass, Active) VALUES ('{_off}', 'n', 'x', 1)");

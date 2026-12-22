@@ -73,6 +73,7 @@ public class ApiTests
         var report = (await http.GetFromJsonAsync<DailyReport>(Day, Rules.Json))!;
         Assert.Equal(0, report.Version);
 
+        Assert.StartsWith("DR-", await http.GetFromJsonAsync<string>(Day + "/number"));
         report.ReportNo = "DR-9";
         report.ManPower.Add(new ManPower { JobId = 1, LocalDay = 2, LocalRest = 5 });
         Assert.Equal(HttpStatusCode.OK, (await http.PutAsJsonAsync(Day, report)).StatusCode);

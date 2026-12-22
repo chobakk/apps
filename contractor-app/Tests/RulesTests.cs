@@ -31,6 +31,25 @@ public class RulesTests
         Assert.Single(Rules.Validate(report));
     }
 
+    [Theory]
+    [InlineData(11, "A-B-0101")]
+    [InlineData(5, "A-B-0095")]
+    [InlineData(-95, "")]
+    [InlineData(4, "A-B-0094")]
+    public void Number_follows_the_date(int day, string number)
+    {
+        DateOnly Day(int d) => new DateOnly(2026, 1, 1).AddDays(d);
+        // Day 6 also has an old number on one line and day 8 a wrong one on all; days 4 and 5 are missing.
+        Assert.Equal(number, Rules.NumberFor(Day(day), [(Day(1), "A-B-0091", 3), (Day(2), "A-B-0092", 3), (Day(3), "A-B-0093", 1), (Day(6), "A-B-0050", 1), (Day(6), "A-B-0096", 9), (Day(7), "A-B-۰۰۹۷", 1), (Day(8), "A-B-0011", 5), (Day(9), "A-B-0099", 1), (Day(10), "A-B-0100", 1)]));
+    }
+
+    [Fact]
+    public void First_number_is_typed_and_a_text_without_digits_is_passed_over()
+    {
+        Assert.Equal("", Rules.NumberFor(new(2026, 1, 2), [(new(2026, 1, 1), "none", 1)]));
+        Assert.Equal("100", Rules.NumberFor(new(2026, 1, 2), [(new(2026, 1, 1), "99", 1)]));
+    }
+
     [Fact]
     public void Fill_adds_missing_codes_and_keeps_unknown_and_repeated_ones()
     {

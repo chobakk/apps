@@ -292,6 +292,7 @@ public partial class OldSystem(string connectionString, string? adminHash = null
         GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.App_Owner TO {Office};
         GRANT SELECT ON dbo.App_UserContractor TO {Office};
         GRANT SELECT ON dbo.App_AccessChange TO {Office};
+        GRANT SELECT (UserID, UserName) ON dbo.Tbl_Users TO {Office};
         {string.Join("\n", Daily.Keys.Append("App_Comments").Concat(Lookups).Select(table => $"REVOKE ALL ON dbo.{table} FROM {Contractor};"))}
         """);
 

@@ -47,7 +47,7 @@ public class ReportsTests
     public async Task Every_report_can_be_made_and_printed_for_the_sample()
     {
         var store = new SampleStore(Day.AddDays(10));
-        foreach (var kind in Reports.All)
+        foreach (var kind in Reports.All.Append(Reports.Archive))
         {
             var sheet = await kind.Make(store, new(Day, Day.AddDays(10), "", 1, Heading));
             Assert.All(sheet.Rows.Concat(sheet.Sums), r => Assert.Equal(sheet.Columns.Length, r.Length));
@@ -63,6 +63,61 @@ public class ReportsTests
             await store.Save(new() { ReportDate = Day.AddDays(day), Narratives = [new() { Activity = "بتن‌ریزی", Tag = "F-1", Uom = "m3", Qty = 2.5m }, new() { Activity = "حمل", Uom = "m3", Qty = 1 }] });
         Assert.Equal([["", "F-1", "بتن‌ریزی", "", "", "۲", "۵", "m3"]], (await Make(store, "فعالیت", "F-۱")).Rows);
         Assert.Equal("۷", (await Make(store, "فعالیت")).Sums[0][6]);
+    }
+
+    [Theory]
+    [InlineData("", 2)]
+    [InlineData("1404/12/19", 1)]
+    [InlineData("DR-2", 1)]
+    [InlineData("F-۱ بتن", 1)]
+    [InlineData("Alpha F-1", 0)]
+    [InlineData("alpha ابری", 1)]
+    [InlineData("جوشکار", 1)]
+    [InlineData("حفاظ", 1)]
+    public async Task Daily_reports_are_found_by_what_is_in_them(string search, int count)
+    {
+        var store = new LocalStore();
+        store.SetLookups(new([new(1, "جوشکار", "", true)], [], [], []) { Contractors = ["Alpha"] });
+        await store.Save(new() { ReportDate = Day, ReportNo = "DR-1", Narratives = [new() { Activity = "بتن‌ریزی", Tag = "F-1", Qty = 2.5m }] });
+        await store.Save(new() { ReportDate = Day.AddDays(1), ReportNo = "DR-2", Weather = new() { SiteStatus = "ابری" }, Narratives = [new() { Activity = "حمل", SubContractor = "Alpha" }, new() { Activity = "نصب", Tag = "F-1" }], ManPower = [new() { JobId = 1, LocalDay = 3 }], Comments = new() { Hse = "حفاظ" } });
+        var sheet = await Reports.Archive.Make(store, new(Day, Day.AddDays(30), search, 0, Heading));
+        Assert.Equal((count, count), (sheet.Rows.Count, sheet.Days!.Count));
+        if (count < 2) return;
+        Assert.Equal(Day.AddDays(1), sheet.Days[0].ReportDate);
+        // As the office has it.
+        var lists = await store.GetLookups() with { Office = true };
+        var tabs = Reports.DayTabs(sheet.Days, lists);
+        Assert.Equal([2, 3, 1, 0, 1], tabs.Select(t => t.Rows.Count));
+        Assert.All(tabs, t => Assert.All(t.Rows, r => Assert.Equal(t.Columns.Length, r.Length)));
+
+        // Read back it is the same; a changed line is a different day, replaced as a whole.
+        async Task<List<ImportDay>> Compare(IReportStore to, Tab[] from) => await Exchange.Compare(to, Reports.ReadDays(Excel.File(from), DateTime.UtcNow, lists));
+        Assert.All(await Compare(store, tabs), d => Assert.Equal(DayState.Same, d.State));
+        tabs[1].Rows[0][9] = 7m;
+        var different = Assert.Single(await Compare(store, tabs), d => d.State == DayState.Different);
+        Assert.Equal([DayAction.Skip, DayAction.Replace], different.Allowed);
+        var other = new LocalStore();
+        var file = Reports.ReadDays(Excel.File(tabs), DateTime.UtcNow, lists);
+        Assert.Equal(2, (await Exchange.Apply(other, file, await Exchange.Compare(other, file))).Saved);
+        Assert.Equal((7m, 3, "حفاظ"), ((await other.Get(sheet.Days[0].ReportDate)).Narratives[0].Qty, (await other.Get(Day.AddDays(1))).ManPower[0].LocalDay, (await other.Get(Day.AddDays(1))).Comments.Hse));
+        tabs[2].Rows[0][2] = "ناشناس";
+        var bad = Assert.Single(await Compare(new LocalStore(), tabs), d => d.State == DayState.Invalid);
+        Assert.Equal((Day.AddDays(1), DayAction.Skip), (bad.Incoming.ReportDate, Assert.Single(bad.Allowed)));
+        Assert.Contains("ناشناس", bad.Problems[0]);
+        foreach (var (tab, column, value, says) in new (int, int, object, string)[] { (0, 4, "گرم", "گرم"), (1, 9, "12,5", "12,5"), (1, 5, "#REF!", "#REF!"), (2, 3, "", "تعداد"), (2, 3, 2.5m, "2.5") })
+        {
+            var cells = Reports.DayTabs(sheet.Days, lists);
+            // Empty in all counts, or wrong in one.
+            for (var c = column; c < (value is "" ? 9 : column + 1); c++) cells[tab].Rows[0][c] = value;
+            var wrong = Assert.Single(await Compare(new LocalStore(), cells), d => d.State == DayState.Invalid);
+            Assert.Contains(says, Shamsi.Latin(wrong.Problems[0]));
+        }
+        var stray = Reports.DayTabs(sheet.Days, lists);
+        stray[1].Rows[0][1] = "1400/01/01";
+        Assert.Throws<StoreException>(() => Reports.ReadDays(Excel.File(stray), DateTime.UtcNow, lists));
+        Assert.Throws<StoreException>(() => Reports.ReadDays(Excel.File(tabs[..2]), DateTime.UtcNow, lists));
+        Assert.Throws<StoreException>(() => Reports.ReadDays([1, 2, 3], DateTime.UtcNow, lists));
+        Assert.Equal(2, Print.Report(sheet.Days, await store.GetLookups()).Split("<h1>").Length - 1);
     }
 
     [Theory]

@@ -92,6 +92,8 @@ public class LocalStore : IReportStore
 
     public Task<Lookups> GetLookups() => Task.FromResult(Lookups);
 
+    public async Task<string> GetNumber(DateOnly date) => Rules.NumberFor(date, (await GetDays(DateOnly.MinValue, DateOnly.MaxValue)).Select(d => (d.ReportDate, d.ReportNo, 1)));
+
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to)
     {
         lock (_reports)
