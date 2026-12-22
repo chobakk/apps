@@ -18,6 +18,9 @@ class Settings
     public string Database { get; set; } = "";
     public string User { get; set; } = "";
     public string Contractor { get; set; } = "";
+    public string Project { get; set; } = "";
+    public string Employer { get; set; } = "";
+    public string Company { get; set; } = "";
 
     static Settings Load()
     {

@@ -10,7 +10,7 @@ namespace ContractorApp.Core;
 /// Reads and writes the SQL Server database. userName is stored with every activity line.
 /// With a contractor every query is limited to that contractor's rows, whatever the caller asks for; null is the office.
 /// </summary>
-public class SqlStore(string connectionString, string userName, string? contractor) : IReportStore
+public class SqlStore(string connectionString, string userName, string? contractor) : IReportStore, IAccount
 {
     /// <summary>An empty name would otherwise match nothing or everything, depending on the query.</summary>
     readonly string? _contractor = contractor?.Trim() is "" ? throw new StoreException("نام کاربری شما به هیچ پیمانکاری وصل نیست. از دفتر بخواهید آن را تنظیم کند.") : contractor?.Trim();
@@ -68,6 +68,13 @@ public class SqlStore(string connectionString, string userName, string? contract
         UPDATE dbo.App_Owner SET Contractor = @owner WHERE TableName = @table AND RowId = @id;
         IF @@ROWCOUNT = 0 AND (@owner IS NOT NULL OR @key IS NOT NULL) INSERT dbo.App_Owner (TableName, RowId, Contractor, RowKey) VALUES (@table, @id, @owner, @key);
         """, ("table", table), ("id", id), ("owner", owner.Trim()), ("key", key)).ExecuteNonQueryAsync();
+
+    public Task ChangePassword(string oldPassword, string newPassword)
+    {
+        var user = new SqlConnectionStringBuilder(connectionString);
+        if (!user.IntegratedSecurity) user.Password = oldPassword;
+        return Passwords.Change(user.ConnectionString, newPassword);
+    }
 
     // ---- daily report ----
 

@@ -202,7 +202,7 @@ public class OldSystemTests : OldDatabase
         {
             await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT * FROM Tbl_Users", _user + "c", "Karun-River-7"));
             await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT 1", _taken, "Another-login-1"));
-            Assert.Equal([(_user, "نمونه ۱", true, true), (_user + "c", "", false, true), (_off, "نمونه ۲", true, false)], (await old.GetUsers()).Select(p => (p.Id, p.Name, p.Office, p.Active)));
+            Assert.Equal([(_user, "نمونه ۱", true, true, ""), (_user + "c", "", false, true, "c"), (_off, "نمونه ۲", true, false, "")], (await old.GetUsers()).Select(p => (p.Id, p.Name, p.Office, p.Active, p.Contractor)));
 
             await Passwords.Change(To(_new, _user + "c", "Karun-River-7"), "Dez-River-88");
             await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT 1", _user + "c", "Karun-River-7"));

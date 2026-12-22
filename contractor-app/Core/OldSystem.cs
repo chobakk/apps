@@ -10,7 +10,7 @@ public record TableCount(string Title, int Added, int Updated, int Deleted, List
 /// <summary>What an import will do, or has done. Notes are messages for the administrator, such as logins that were not made.</summary>
 public record ImportResult(bool Creates, DateTime BackupDate, List<TableCount> Tables, List<string> Notes);
 
-public record Person(string Id, string Name, bool Office, bool Active);
+public record Person(string Id, string Name, bool Office, bool Active, string Contractor);
 
 /// <summary>
 /// Brings the new database, named in the connection string, up to date from a backup of the old one. For SQL Server administrators only.
@@ -162,12 +162,14 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             await using var c = await Open();
             if (!await TargetExists(c)) return [];
             await c.ChangeDatabaseAsync(_target);
+            // A database from before contractors were limited gets the table with its next import or saved user.
+            var contractor = await Scalar(c, "SELECT OBJECT_ID('dbo.App_UserContractor')") is int ? "ISNULL((SELECT x.Contractor FROM dbo.App_UserContractor x WHERE x.UserID = u.name COLLATE DATABASE_DEFAULT), N'')" : "N''";
             return await Query(c, $"""
-                SELECT u.name, ISNULL((SELECT TOP (1) p.UserName FROM dbo.Tbl_Users p WHERE p.UserID = u.name COLLATE DATABASE_DEFAULT), N''), CAST(MAX(IIF(r.name = N'{Office}', 1, 0)) AS bit), l.is_disabled
+                SELECT u.name, ISNULL((SELECT TOP (1) p.UserName FROM dbo.Tbl_Users p WHERE p.UserID = u.name COLLATE DATABASE_DEFAULT), N''), CAST(MAX(IIF(r.name = N'{Office}', 1, 0)) AS bit), l.is_disabled, {contractor}
                 FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id AND r.name IN (N'{Office}', N'{Contractor}')
                 JOIN sys.database_principals u ON u.principal_id = m.member_principal_id JOIN sys.server_principals l ON l.sid = u.sid
                 GROUP BY u.name, l.is_disabled ORDER BY u.name
-                """, r => new Person(r.GetString(0), r.GetString(1), r.GetBoolean(2), !r.GetBoolean(3)));
+                """, r => new Person(r.GetString(0), r.GetString(1), r.GetBoolean(2), !r.GetBoolean(3), r.GetString(4)));
         }
         catch (SqlException e) { throw Failed(e); }
     }
