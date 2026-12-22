@@ -26,6 +26,8 @@ public record ExchangeFile(string Contractor, DateOnly From, DateOnly To, DateTi
     public Dictionary<DateOnly, List<string>> Unread { get; init; } = [];
     /// <summary>Made by the office to let this contractor choose a user name and password. Holds the lists and no work.</summary>
     public bool Login { get; init; }
+    /// <summary>In a login file, the report number of the day To, from which the contractor's computer counts on.</summary>
+    public string Number { get; init; } = "";
 }
 
 /// <summary>A row without its owner, whom the file names. A value that points at another carried row is the key of that row.</summary>
@@ -150,7 +152,7 @@ public static class Exchange
         foreach (var table in Registers.Shared)
             choices[table] = (await store.GetChoices(table)).FindAll(c => table != Registers.Contractors || Belongs(c.Label, contractor));
 
-        var body = JsonSerializer.SerializeToUtf8Bytes(new ExchangeFile(contractor, from, to, DateTime.UtcNow, lookups with { Office = false, Rights = null, Contractors = [contractor] }, reports) { Tables = tables, Choices = choices, Columns = ColumnNames, Login = login }, Rules.Json);
+        var body = JsonSerializer.SerializeToUtf8Bytes(new ExchangeFile(contractor, from, to, DateTime.UtcNow, lookups with { Office = false, Rights = null, Contractors = [contractor] }, reports) { Tables = tables, Choices = choices, Columns = ColumnNames, Login = login, Number = login ? await store.GetNumber(to) : "" }, Rules.Json);
         return [.. Encoding.ASCII.GetBytes($"{Mark} {Version} {Hash(body)}\n"), .. body];
     }
 

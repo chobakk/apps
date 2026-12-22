@@ -257,7 +257,9 @@ public class ExchangeTests : IDisposable
         await Assert.ThrowsAsync<StoreException>(() => Exchange.Export(new LocalStore(), Me, First, Last, true));
         Assert.Throws<StoreException>(() => store.SetLogin(first, "ali", "short"));
         Assert.False(File.Exists(LocalFile));
-        store.SetLogin(first, "ali", password);
+        store.SetLogin((await LoginFile()) with { Number = "DR-0107", CreatedUtc = first.CreatedUtc }, "ali", password);
+        // The numbers go on from the office's, also on the day the file was made for.
+        Assert.Equal(("DR-0107", "DR-0109"), (await store.GetNumber(Last), await store.GetNumber(Last.AddDays(2))));
         await store.Save(Report(1));
 
         store = LocalStore.Open(LocalFile, false);

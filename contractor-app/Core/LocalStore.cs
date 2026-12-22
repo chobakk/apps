@@ -6,7 +6,12 @@ using System.Text.Json;
 namespace ContractorApp.Core;
 
 /// <summary>The one person who signs in on a contractor's computer. LoginFile is when the office made the file that allowed it.</summary>
-public record Account(string Contractor, string User, byte[] Salt, byte[] Hash, DateTime LoginFile);
+public record Account(string Contractor, string User, byte[] Salt, byte[] Hash, DateTime LoginFile)
+{
+    /// <summary>The office's report number of one day, to count from until there are reports here.</summary>
+    public string Number { get; init; } = "";
+    public DateOnly NumberDay { get; init; }
+}
 
 /// <summary>Reports and register rows kept on this computer: in one file when given a path, otherwise only in memory.</summary>
 public class LocalStore : IReportStore
@@ -89,7 +94,7 @@ public class LocalStore : IReportStore
         if (user.Length is 0 or > 50) throw new StoreException("نام کاربری باید بین ۱ تا ۵۰ نویسه باشد.");
         Passwords.Check(user, password);
         var salt = RandomNumberGenerator.GetBytes(16);
-        var account = new Account(file.Contractor, user, salt, Passwords.Slow(password, salt), file.CreatedUtc);
+        var account = new Account(file.Contractor, user, salt, Passwords.Slow(password, salt), file.CreatedUtc) { Number = file.Number ?? "", NumberDay = file.To };
         SetLookups(file.Lookups with { Contractors = [file.Contractor] }, file.Choices, account);
     }
 
@@ -140,7 +145,12 @@ public class LocalStore : IReportStore
 
     public Task<Lookups> GetLookups() => Task.FromResult(Lookups);
 
-    public async Task<string> GetNumber(DateOnly date) => Rules.NumberFor(date, (await GetDays(DateOnly.MinValue, DateOnly.MaxValue)).Select(d => (d.ReportDate, d.ReportNo, 1)));
+    public async Task<string> GetNumber(DateOnly date)
+    {
+        var used = (await GetDays(DateOnly.MinValue, DateOnly.MaxValue)).Select(d => (d.ReportDate, d.ReportNo, 1)).ToList();
+        if (used.Count > 0 || Account is not { Number: not "" } first) return Rules.NumberFor(date, used);
+        return date == first.NumberDay ? first.Number : Rules.NumberFor(date, [(first.NumberDay, first.Number, 1)]);
+    }
 
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to)
     {
