@@ -172,6 +172,51 @@ public class OldSystemTests : OldDatabase
     }
 
     [SqlFact]
+    public async Task Backup_with_code_that_starts_by_itself_is_refused()
+    {
+        foreach (var (make, drop) in new[]
+                 {
+                     ("CREATE TRIGGER evil ON DATABASE FOR DDL_DATABASE_LEVEL_EVENTS AS EXEC sp_addsrvrolemember 'x', 'sysadmin'", "DROP TRIGGER evil ON DATABASE"),
+                     ("CREATE TRIGGER evil ON Tbl_Unit AFTER INSERT AS SELECT 1", "DROP TRIGGER evil"),
+                     ("CREATE FUNCTION evil() RETURNS int AS BEGIN RETURN 1 END", ""),
+                 })
+        {
+            await Sql(_old, make);
+            if (drop == "") await Sql(_old, "ALTER TABLE Tbl_Unit ADD CONSTRAINT evil_default DEFAULT dbo.evil() FOR UnitDesc");
+            Assert.Contains("evil", (await Assert.ThrowsAsync<StoreException>(() => Import())).Message);
+            if (drop != "") await Sql(_old, drop);
+        }
+        Assert.IsType<DBNull>(await Sql("master", $"SELECT DB_ID('{_new}')"));
+        Assert.Equal(0, await Sql("master", $"SELECT COUNT(*) FROM sys.databases WHERE name LIKE '{_new}[_]import%'"));
+    }
+
+    [SqlFact]
+    public async Task Rights_of_everybody_do_not_come_along_and_users_can_be_listed_and_blocked()
+    {
+        await Sql(_old, "GRANT SELECT ON Tbl_Users TO public; GRANT SELECT ON SCHEMA::dbo TO public; GRANT ALTER TO public; GRANT CONNECT TO guest");
+        await Import();
+        await using var old = new OldSystem(To(_new));
+        await Sql(_new, "INSERT Tbl_Contractor (ConName) VALUES ('c')");
+        await old.SaveUser(_user + "c", "Karun-River-7", "c");
+        try
+        {
+            await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT * FROM Tbl_Users", _user + "c", "Karun-River-7"));
+            await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT 1", _taken, "Another-login-1"));
+            Assert.Equal([(_user, "نمونه ۱", true, true), (_user + "c", "", false, true), (_off, "نمونه ۲", true, false)], (await old.GetUsers()).Select(p => (p.Id, p.Name, p.Office, p.Active)));
+
+            await Passwords.Change(To(_new, _user + "c", "Karun-River-7"), "Dez-River-88");
+            await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT 1", _user + "c", "Karun-River-7"));
+            await Assert.ThrowsAsync<StoreException>(() => Passwords.Change(To(_new, _user + "c", "wrong-old-1"), "Dez-River-99"));
+            await old.SetActive(_user + "c", false);
+            await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT 1", _user + "c", "Dez-River-88"));
+            await old.SetActive(_user + "c", true);
+            await Sql(_new, "SELECT 1", _user + "c", "Dez-River-88");
+            await Assert.ThrowsAsync<StoreException>(() => old.SetActive(_taken, false));
+        }
+        finally { await Sql("master", $"DROP LOGIN {_user}c"); }
+    }
+
+    [SqlFact]
     public async Task Target_that_appears_after_the_preview_is_untouched()
     {
         await using var old = new OldSystem(To(_new));

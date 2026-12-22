@@ -145,7 +145,7 @@ class ImportForm : Form
             Dock = DockStyle.Fill, ForeColor = Mute, TextAlign = ContentAlignment.MiddleLeft,
             Text = Shamsi.Digits($"بازه {Shamsi.Short(file.From)} تا {Shamsi.Short(file.To)}، ساخته‌شده در {Shamsi.Short(DateOnly.FromDateTime(created))} ساعت {created:HH:mm}"),
         });
-        top.Controls.Add(new Label { Text = file.Contractor, Font = Heading, Dock = DockStyle.Top, Height = S(32), TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, AutoEllipsis = true });
+        top.Controls.Add(new Label { Text = file.Contractor, Font = Ui.Heading, Dock = DockStyle.Top, Height = S(32), TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, AutoEllipsis = true });
         var bottom = Ruled(new Panel { Dock = DockStyle.Bottom, Height = S(54), Padding = new Padding(S(20), S(10), S(20), S(11)) }, DockStyle.Top);
         bottom.Controls.Add(_summary);
         bottom.Controls.Add(_close);

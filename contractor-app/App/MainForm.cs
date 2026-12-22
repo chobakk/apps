@@ -362,7 +362,7 @@ class MainForm : Form
         _undo.Click += async (_, _) => await Open(_report.ReportDate);
 
         bar.Controls.Add(_state = new Label { Dock = DockStyle.Fill, ForeColor = Mute, TextAlign = ContentAlignment.MiddleLeft });
-        bar.Controls.Add(new Label { Text = title, Font = Heading, Dock = DockStyle.Right, Width = TextWidth(title, Heading) + S(20), TextAlign = ContentAlignment.MiddleLeft });
+        bar.Controls.Add(new Label { Text = title, Font = Ui.Heading, Dock = DockStyle.Right, Width = TextWidth(title, Ui.Heading) + S(20), TextAlign = ContentAlignment.MiddleLeft });
         bar.Controls.Add(_undo);
         bar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = S(8) });
         bar.Controls.Add(_save);

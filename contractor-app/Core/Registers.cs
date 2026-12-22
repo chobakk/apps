@@ -76,7 +76,7 @@ public static class Registers
 
         new("صورت‌وضعیت", "صورت‌وضعیت‌ها", "Tbl_InvoiceInformation", "InvID",
             [T("InvoiceNo", "شماره", 7, required: true), T("InvoiceTitle", "عنوان", 26, 500), D("InvoiceDate", "تاریخ"), D("FromDate", "از تاریخ"), D("ToDate", "تا تاریخ"), T("ContractNo", "شماره قرارداد", 13),
-             T("ContractPrice", "مبلغ قرارداد", 13), T("ContractAddedPrice", "مبلغ الحاقیه"), T("RefrenceNo", "شماره عطف"), T("ContractDuration", "مدت", 6), T("Remark", "توضیحات"), O()],
+             T("ContractPrice", "مبلغ قرارداد", 13), T("ContractAddedPrice", "مبلغ الحاقیه"), T("RefrenceNo", "شماره عطف"), T("ContractDuration", "مدت", 6), T("StartDate", "شروع به کار", 10, 11), T("ContractAddedDate", "تمدید تا"), T("Remark", "توضیحات"), O()],
             "CONCAT(t.InvoiceNo, N' ' + t.ContractNo)", Owner: "Contractor"),
         new("صورت‌وضعیت", "ردیف‌های صورت‌وضعیت", "Tbl_InvoiceCivil", "ID",
             [R("InvoiceID", "صورت‌وضعیت", "Tbl_InvoiceInformation", 14, true), R("BoqID", "ردیف متره", "Tbl_InvoiceCivilBOQ", 30, true), Q("InvoiceQty", "مقدار"), T("Remark", "توضیحات", 20, 500)], Owner: "InvoiceID"),

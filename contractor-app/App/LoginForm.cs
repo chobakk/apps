@@ -30,7 +30,7 @@ class LoginForm : Form
         ClientSize = new Size(S(400), S(512));
 
         void Place(Control c, int y, int height) { c.SetBounds(S(32), S(y), S(336), S(height)); Controls.Add(c); }
-        Place(new Label { Text = "سامانه پیمانکاران", Font = Heading }, 20, 32);
+        Place(new Label { Text = "سامانه پیمانکاران", Font = Ui.Heading }, 20, 32);
         Place(_modes, 58, 41);
         Place(_fields, 110, 264);
         Place(_error, 376, 48);

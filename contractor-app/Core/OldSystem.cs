@@ -10,6 +10,8 @@ public record TableCount(string Title, int Added, int Updated, int Deleted, List
 /// <summary>What an import will do, or has done. Notes are messages for the administrator, such as logins that were not made.</summary>
 public record ImportResult(bool Creates, DateTime BackupDate, List<TableCount> Tables, List<string> Notes);
 
+public record Person(string Id, string Name, bool Office, bool Active);
+
 /// <summary>
 /// Brings the new database, named in the connection string, up to date from a backup of the old one. For SQL Server administrators only.
 /// The backup is restored once, beside the target, by Preview; Apply uses that copy and drops it. Dispose drops a copy that was never applied.
@@ -43,6 +45,7 @@ public class OldSystem(string connectionString) : IAsyncDisposable
         var creates = !await TargetExists(c);
         var date = await Restore(c, backupPath);
         await c.ChangeDatabaseAsync(_temp!);
+        await RefuseCode(c);
         if (await Scalar(c, "SELECT OBJECT_ID(N'dbo.App_ImportLog')") != null)
             throw new StoreException("این فایل پشتیبانِ سامانه جدید است، نه سامانه قبلی.");
         var missing = Daily.Keys.Concat(Lookups).Concat(Editable).Append("Tbl_CommentPlanning").Append("Tbl_Users").Distinct()
@@ -59,8 +62,22 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             await RefuseOlder(c, date);
             counts = await Compare(c, await SharedTables(c));
         }
-        return _preview = new(creates, date, counts, []);
+        var leftovers = await Query(c, "SELECT name FROM sys.databases WHERE name LIKE REPLACE(REPLACE(@db, N'[', N'[[]'), N'_', N'[_]') + N'[_]import[_]%' AND name <> @temp", r => r.GetString(0), ("@db", _target), ("@temp", _temp));
+        return _preview = new(creates, date, counts, leftovers.Select(name => $"پایگاه داده موقت «{name}» از یک انتقال نیمه‌کاره مانده است و رمزهای قدیمی را دارد. اگر انتقال دیگری در حال اجرا نیست، آن را دستی حذف کنید.").ToList());
     });
+
+    /// <summary>Everything here runs as a SQL Server administrator, so a backup that brings code which would start by itself is refused before anything is changed in it.</summary>
+    static async Task RefuseCode(SqlConnection c)
+    {
+        var found = await Query(c, """
+            SELECT name FROM sys.triggers
+            UNION ALL SELECT name FROM sys.security_policies
+            UNION ALL SELECT name FROM sys.assemblies WHERE is_user_defined = 1
+            UNION ALL SELECT OBJECT_NAME(d.referenced_id) FROM sys.sql_expression_dependencies d JOIN sys.objects f ON f.object_id = d.referenced_id AND f.type IN ('FN', 'IF', 'TF', 'FS', 'FT')
+                JOIN sys.objects o ON o.object_id = d.referencing_id AND o.type IN ('U', 'C', 'D')
+            """, r => r.GetString(0));
+        if (found.Count > 0) throw new StoreException($"این پشتیبان کدی دارد که خودبه‌خود با دسترسی مدیر اجرا می‌شود و برای ایمنی پذیرفته نشد: {string.Join("، ", found.Distinct())}");
+    }
 
     public Task<ImportResult> Apply() => Run(async c =>
     {
@@ -106,7 +123,7 @@ public class OldSystem(string connectionString) : IAsyncDisposable
         var office = contractor == null;
         id = id.Trim();
         if (id.Length is 0 or > 20) throw new StoreException("نام کاربری باید بین ۱ تا ۲۰ نویسه باشد.");
-        if (password.Length is < 8 or > 128) throw new StoreException("رمز عبور باید دست‌کم ۸ نویسه باشد.");
+        Passwords.Check(id, password);
         try
         {
             await using var c = await Open();
@@ -133,6 +150,38 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             await Exec(c, "DELETE dbo.App_UserContractor WHERE UserID = @id", ("@id", id));
             if (!office) await Exec(c, "INSERT dbo.App_UserContractor (UserID, Contractor) VALUES (@id, @name)", ("@id", id), ("@name", contractor!.Trim()));
             await Exec(c, "COMMIT");
+        }
+        catch (SqlException e) { throw Failed(e); }
+    }
+
+    /// <summary>Everyone with a role in the new database.</summary>
+    public async Task<List<Person>> GetUsers()
+    {
+        try
+        {
+            await using var c = await Open();
+            if (!await TargetExists(c)) return [];
+            await c.ChangeDatabaseAsync(_target);
+            return await Query(c, $"""
+                SELECT u.name, ISNULL((SELECT TOP (1) p.UserName FROM dbo.Tbl_Users p WHERE p.UserID = u.name COLLATE DATABASE_DEFAULT), N''), CAST(MAX(IIF(r.name = N'{Office}', 1, 0)) AS bit), l.is_disabled
+                FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id AND r.name IN (N'{Office}', N'{Contractor}')
+                JOIN sys.database_principals u ON u.principal_id = m.member_principal_id JOIN sys.server_principals l ON l.sid = u.sid
+                GROUP BY u.name, l.is_disabled ORDER BY u.name
+                """, r => new Person(r.GetString(0), r.GetString(1), r.GetBoolean(2), !r.GetBoolean(3)));
+        }
+        catch (SqlException e) { throw Failed(e); }
+    }
+
+    /// <summary>Lets a user in or keeps them out. Only for logins this tool made.</summary>
+    public async Task SetActive(string id, bool active)
+    {
+        try
+        {
+            await using var c = await Open();
+            if (!await TargetExists(c)) return;
+            await c.ChangeDatabaseAsync(_target);
+            if (await Owner(c, id) != Account.Ours) throw new StoreException($"نام کاربری «{id}» متعلق به این سامانه نیست.");
+            await Exec(c, $"ALTER LOGIN {Name(id)} {(active ? "ENABLE" : "DISABLE")}");
         }
         catch (SqlException e) { throw Failed(e); }
     }
@@ -210,6 +259,13 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             }
             catch (SqlException e) { _preview.Notes.Add($"کاربر قدیمی «{user}» از پایگاه داده جدید حذف نشد و باید دستی حذف شود. {e.Message}"); }
 
+        // Rights that everybody had in the old database would pass by the roles made below.
+        foreach (var (right, schema, name, user) in await Query(c, """
+            SELECT DISTINCT p.permission_name, IIF(p.class = 3, SCHEMA_NAME(p.major_id), OBJECT_SCHEMA_NAME(p.major_id)), IIF(p.class = 1, OBJECT_NAME(p.major_id), NULL), u.name
+            FROM sys.database_permissions p JOIN sys.database_principals u ON u.principal_id = p.grantee_principal_id
+            WHERE u.name IN (N'public', N'guest') AND (p.class = 3 OR p.class = 1 AND p.major_id > 0 OR p.class = 0 AND p.permission_name NOT LIKE N'VIEW ANY COLUMN%')
+            """, r => (r.GetString(0), r[1] as string, r[2] as string, r.GetString(3))))
+            await Exec(c, $"REVOKE {right}{(name != null ? $" ON OBJECT::{Name(schema!)}.{Name(name)}" : schema != null ? $" ON SCHEMA::{Name(schema)}" : "")} FROM {Name(user)} CASCADE");
         await Exec(c, """
             CREATE TABLE dbo.App_ImportRow (TableName sysname NOT NULL, Id int NOT NULL, Hash binary(32) NOT NULL, PRIMARY KEY (TableName, Id));
             CREATE TABLE dbo.App_ImportLog (Id int IDENTITY PRIMARY KEY, At datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), ByUser nvarchar(128) NOT NULL,
@@ -311,6 +367,7 @@ public class OldSystem(string connectionString) : IAsyncDisposable
                     try
                     {
                         await CreateLogin(c, u.Id, u.Password, Office);
+                        if (!_preview.Creates && u.Active == true) notes.Add($"کاربر تازه «{u.Id}» ({u.Name}) از سامانه قبلی آمد و دسترسی دفتر گرفت. اگر نباید داشته باشد، او را در فهرست کاربران غیرفعال کنید.");
                         if (u.Active != true) await Exec(c, $"ALTER LOGIN {Name(u.Id)} DISABLE");
                     }
                     catch (SqlException e)
@@ -410,9 +467,12 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             await using var c = await Open();
             return await work(c);
         }
-        catch (Exception e) when (e is SqlException or StoreException)
+        catch (Exception e)
         {
-            throw new StoreException($"{Failed(e).Message} {await Drop()}".Trim(), e);
+            // Whatever went wrong, the copy holds the old passwords and must go.
+            var left = await Drop();
+            if (e is SqlException or StoreException) throw new StoreException($"{Failed(e).Message} {left}".Trim(), e);
+            throw;
         }
     }
 

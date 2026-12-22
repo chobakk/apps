@@ -42,7 +42,7 @@ class SetupForm : Form
         var table = Place(new Panel { BackColor = Line, Padding = new Padding(1) }, 24, 126, 672, 270);
         var message = Place(new Label { ForeColor = Mute, AutoEllipsis = true }, 24, 404, 536, 66);
 
-        Place(new Label { Text = "انتقال از سامانه قبلی", Font = Heading }, 24, 16, 672, 32);
+        Place(new Label { Text = "انتقال از سامانه قبلی", Font = Ui.Heading }, 24, 16, 672, 32);
         Place(new Label { Text = "مسیر فایل پشتیبان، روی رایانه‌ای که SQL Server دارد", ForeColor = Mute }, 24, 52, 672, 22);
         Place(new Field(path), 24, 76, 432, 34);
         Place(browse, 464, 76, 112, 34);
@@ -106,7 +106,7 @@ class SetupForm : Form
         var save = new ActionButton("ذخیره کاربر", Look.Primary);
 
         Place(Ruled(new Panel(), DockStyle.Top), 0, 476, 720, 1);
-        Place(new Label { Text = "کاربر جدید", Font = Heading }, 24, 488, 672, 32);
+        Place(new Label { Text = "کاربر جدید", Font = Ui.Heading }, 24, 488, 672, 32);
         foreach (var (caption, input, right, width) in new (string, Control, int, int)[] { ("نام کاربری", id, 24, 120), ("رمز عبور", password, 156, 144), ("نوع", kind, 312, 108), ("نام پیمانکار", contractor, 432, 124) })
         {
             Place(new Label { Text = caption, ForeColor = Mute }, right, 524, width, 22);
