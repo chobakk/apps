@@ -682,7 +682,6 @@ class MainForm : Form
 
         _undo = new ActionButton("لغو تغییرات", Look.Quiet) { Dock = DockStyle.Left, Visible = Writes };
         _undo.Click += async (_, _) => await Open(_report.ReportDate);
-        below.Controls.Add(new Label { Text = _report.ReportDate == _today ? "امروز" : Shamsi.Short(_report.ReportDate), ForeColor = Mute, Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft });
         (string, Action)[] links =
         [
             ("رفتن به امروز", async () => await Open(_today)), ("چاپ", PrintReport), ("PDF", async () => await SavePdf()), ("خروجی اکسل", SaveExcel),
@@ -707,7 +706,7 @@ class MainForm : Form
                 e.SuppressKeyPress = true;
                 BeginInvoke(() => Find(_find.Text.Trim()));
             };
-            below.Controls.Add(new Field(_find) { Dock = DockStyle.Left, Width = S(240) });
+            below.Controls.Add(new Field(_find) { Dock = DockStyle.Left, Width = S(180) });
         }
         header.Controls.AddRange([below, top]);
         return header;
