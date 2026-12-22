@@ -267,7 +267,7 @@ public class SqlStore(string connectionString, string userName, string? contract
     /// <summary>Contractors get only the registers that can hold rows of theirs.</summary>
     Register Allowed(string table) => Registers.Find(table) is var r && (_contractor == null || r.Open) ? r : throw new StoreException("شما به این بخش دسترسی ندارید.");
 
-    public Task<RowPage> GetRows(string table, string search, int skip) => Run(async () =>
+    public Task<RowPage> GetRows(string table, string search, int skip, string sort = "") => Run(async () =>
     {
         var register = Allowed(table);
         static string Column(Col c) => c.Side ? "o.[Contractor]" : $"t.[{c.Name}]";
@@ -281,11 +281,16 @@ public class SqlStore(string connectionString, string userName, string? contract
         var from = $"FROM {register.Source ?? "dbo." + register.Name} t {(register.Owner == null ? "" : OwnerJoin(register.Name, register.Id))}";
         var id = $"t.[{register.Id}]";
 
+        var by = register.SortColumn(sort);
+        // A column that points at a table is sorted by what the screen shows, not by the id.
+        var named = by?.Ref == null ? "" : Registers.Find(by.Ref) is var list ? $"LEFT JOIN (SELECT t.[{list.Id}] SortId, {list.Label} SortText FROM dbo.{list.Name} t) named ON named.SortId = t.[{by.Name}]" : "";
+        var order = by == null ? "" : $"{(by.Ref == null ? Column(by) : "named.SortText")} {(sort[0] == '-' ? "DESC" : "ASC")}, ";
+
         await using var db = await Open();
         await using var r = await Command(db, null, $"""
             SELECT COUNT(*) {from} WHERE {where};
-            SELECT {id}, {Version(register)}, {(register.Owner == null ? $"CAST({id} AS varchar(32))" : $"ISNULL(o.RowKey, CAST({id} AS varchar(32)))")}, {string.Join(", ", register.Columns.Select(Column))} {from} WHERE {where}
-            ORDER BY {id} DESC OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY;
+            SELECT {id}, {Version(register)}, {(register.Owner == null ? $"CAST({id} AS varchar(32))" : $"ISNULL(o.RowKey, CAST({id} AS varchar(32)))")}, {string.Join(", ", register.Columns.Select(Column))} {from} {named} WHERE {where}
+            ORDER BY {order}{id} DESC OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY;
             """, values).ExecuteReaderAsync();
         var total = (await List(r, x => x.GetInt32(0)))[0];
         await r.NextResultAsync();

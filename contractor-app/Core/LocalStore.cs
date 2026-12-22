@@ -122,13 +122,24 @@ public class LocalStore : IReportStore
 
     protected void Put(DailyReport r) => _reports[r.ReportDate] = JsonSerializer.Serialize(r, Rules.Json);
 
-    public Task<RowPage> GetRows(string table, string search, int skip)
+    public Task<RowPage> GetRows(string table, string search, int skip, string sort = "")
     {
         lock (_reports)
         {
             var found = _rows.GetValueOrDefault(table, []).Where(r => r.Values.Any(v => v.Contains(search, StringComparison.OrdinalIgnoreCase))).OrderByDescending(r => r.Id).ToList();
+            if (Registers.Find(table) is var register && register.SortColumn(sort) is { } by) found = Sorted(found, by, Array.IndexOf(register.Columns, by), sort[0] == '-');
             return Task.FromResult(new RowPage(found.Skip(skip).Take(Registers.PageSize).ToList(), found.Count));
         }
+    }
+
+    List<Row> Sorted(List<Row> rows, Col by, int at, bool down)
+    {
+        var labels = by.Ref == null ? [] : GetChoices(by.Ref).Result.ToDictionary(c => $"{c.Id}", c => c.Label);
+        // Numbers by value; dates are stored as yyyy-MM-dd, which sorts as text.
+        var sorted = rows.OrderBy(r => by.Ref == null && Registers.TryParse(by, r.Values[at], out var v) && v is int or decimal ? Convert.ToDecimal(v) : decimal.MinValue)
+            .ThenBy(r => labels.GetValueOrDefault(r.Values[at], r.Values[at]), StringComparer.OrdinalIgnoreCase).ToList();
+        if (down) sorted.Reverse();
+        return sorted;
     }
 
     public Task<List<Choice>> GetChoices(string table)

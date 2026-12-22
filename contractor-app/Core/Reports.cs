@@ -225,22 +225,11 @@ public static class Reports
 
     // ---- small helpers ----
 
-    /// <summary>All rows of a register, read page by page.</summary>
     record Table(Register Register, List<Row> Rows)
     {
         public string this[Row row, string column] => row.Values[Array.FindIndex(Register.Columns, c => c.Name == column)].Trim();
 
-        public static async Task<Table> Load(IReportStore store, string name)
-        {
-            var rows = new Dictionary<int, Row>();
-            for (var skip = 0; ; skip += Registers.PageSize)
-            {
-                var page = await store.GetRows(name, "", skip);
-                // By id: a row added meanwhile shifts the pages, and nothing may count twice.
-                foreach (var row in page.Rows) rows.TryAdd(row.Id, row);
-                if (page.Rows.Count == 0 || skip + Registers.PageSize >= page.Total) return new(Registers.Find(name), [.. rows.Values]);
-            }
-        }
+        public static async Task<Table> Load(IReportStore store, string name) => new(Registers.Find(name), await store.GetAllRows(name));
     }
 
     static decimal Num(string text) => decimal.TryParse(Shamsi.Latin(text), NumberStyles.Number, CultureInfo.InvariantCulture, out var n) ? n : 0;

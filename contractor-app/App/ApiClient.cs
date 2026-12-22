@@ -26,8 +26,8 @@ class ApiClient(Uri address) : IReportStore, IAccount
     public Task<DailyReport> Save(DailyReport report) =>
         Send<DailyReport>(() => _http.PutAsJsonAsync($"/api/reports/{report.ReportDate:yyyy-MM-dd}", report, Rules.Json));
 
-    public Task<RowPage> GetRows(string table, string search, int skip) =>
-        Send<RowPage>(() => _http.GetAsync($"/api/tables/{table}?search={Uri.EscapeDataString(search)}&skip={skip}"));
+    public Task<RowPage> GetRows(string table, string search, int skip, string sort = "") =>
+        Send<RowPage>(() => _http.GetAsync($"/api/tables/{table}?search={Uri.EscapeDataString(search)}&skip={skip}&sort={sort}"));
     public Task<List<Choice>> GetChoices(string table) => Send<List<Choice>>(() => _http.GetAsync($"/api/tables/{table}/choices"));
     public Task SaveRows(string table, List<RowChange> changes) => Send<bool>(() => _http.PostAsJsonAsync($"/api/tables/{table}", changes, Rules.Json));
 
