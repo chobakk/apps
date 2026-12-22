@@ -15,13 +15,16 @@ class LoginForm : Form
     readonly Settings _settings = Settings.Current;
     readonly Panel _fields = new();
     readonly Label _error = new() { ForeColor = Bad };
-    readonly ActionButton _enter = new("ورود", Look.Primary), _sample = new("مشاهده با داده نمونه", Look.Quiet), _setup = new("راه‌اندازی پایگاه داده", Look.Quiet), _test = new("آزمایش اتصال");
+    readonly ActionButton _enter = new("ورود", Look.Primary), _sample = new("مشاهده با داده نمونه", Look.Quiet), _setup = new("راه‌اندازی پایگاه داده", Look.Quiet), _test = new("آزمایش اتصال"),
+        _reset = new("رمز را فراموش کرده‌ام", Look.Quiet), _unlock = new("رفع قفل با رمز مدیر", Look.Quiet);
     readonly FlowLayoutPanel _modes = new() { WrapContents = false };
-    TextBox _password = new();
+    TextBox _name = new(), _password = new();
     int _y;
-    /// <summary>The data file for working without a connection, and whether signing in may make it.</summary>
+    /// <summary>The data file for working without a connection, and whether a login file may make it.</summary>
     string _file;
     bool _new;
+    /// <summary>What is in that file; null when it cannot be read.</summary>
+    LocalStore? _data;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public MainForm? Main { get; private set; }
@@ -47,19 +50,14 @@ class LoginForm : Form
         _test.Width = TextWidth(_test.Text, Bold) + S(32);
         _sample.SetBounds(S(400) - S(32) - _sample.Width, S(530), _sample.Width, S(30));
         _setup.SetBounds(S(32), S(530), _setup.Width, S(30));
-        Controls.AddRange(_sample, _setup);
+        _reset.SetBounds(S(32), S(530), _reset.Width, S(30));
+        _unlock.SetBounds(S(400) - S(32) - _unlock.Width, S(530), _unlock.Width, S(30));
+        Controls.AddRange(_sample, _setup, _reset, _unlock);
         AcceptButton = _enter;
         ShowWhole(this, () => Task.CompletedTask);
 
         (_file, _new) = _settings.DataFile == "" ? (Settings.LocalData, true) : (_settings.DataFile, false);
-        if (_settings.Mode != Offline) _settings.Mode = Office;
-        foreach (var (mode, name) in new[] { (Office, "شبکه دفتر"), (Offline, "بدون اتصال") })
-        {
-            var tab = new TabButton(name) { Checked = mode == _settings.Mode };
-            tab.CheckedChanged += (_, _) => { if (tab.Checked) Show(mode); };
-            _modes.Controls.Add(tab);
-        }
-        Show(_settings.Mode);
+        Tabs();
 
         _enter.Click += async (_, _) => await SignIn();
         _test.Click += async (_, _) => await Try(async () =>
@@ -68,6 +66,15 @@ class LoginForm : Form
             await SqlStore.CheckOffice(await Resolve());
             Say("اتصال برقرار است. می‌توانید وارد شوید.", Good);
         });
+        _reset.Click += async (_, _) => await Try(LoadLogin);
+        _unlock.Click += (_, _) =>
+        {
+            using var form = new UnlockForm();
+            if (form.ShowDialog(this) != DialogResult.OK) return;
+            _settings.Locked = false;
+            _settings.Save();
+            Tabs();
+        };
         _sample.Click += async (_, _) => await Try(() => Finish(new SampleStore(DateOnly.FromDateTime(DateTime.Today)), "داده نمونه", "کاربر نمونه"));
         _setup.Click += (_, _) =>
         {
@@ -77,12 +84,29 @@ class LoginForm : Form
         };
     }
 
+    /// <summary>A contractor's computer has only the offline way in.</summary>
+    void Tabs()
+    {
+        foreach (var old in _modes.Controls.Cast<Control>().ToList()) old.Dispose();
+        _settings.Mode = _settings.Locked || _settings.Mode == Offline ? Offline : Office;
+        foreach (var (mode, name) in new[] { (Office, "شبکه دفتر"), (Offline, "بدون اتصال") })
+        {
+            if (mode == Office && _settings.Locked) continue;
+            var tab = new TabButton(name) { Checked = mode == _settings.Mode };
+            tab.CheckedChanged += (_, _) => { if (tab.Checked) Show(mode); };
+            _modes.Controls.Add(tab);
+        }
+        (_sample.Visible, _unlock.Visible) = (!_settings.Locked, _settings.Locked);
+        Show(_settings.Mode);
+    }
+
     void Show(int mode)
     {
         (_settings.Mode, _error.Text, _y, _setup.Visible, _test.Visible) = (mode, "", 0, mode == Office, mode == Office);
         _enter.Left = mode == Office ? _test.Right + S(8) : S(32);
         _enter.Width = S(368) - _enter.Left;
         foreach (var old in _fields.Controls.Cast<Control>().ToList()) old.Dispose();
+        (_name, _password, _data, _reset.Visible, _enter.Text) = (new(), new(), null, false, "ورود");
         if (mode == Offline)
         {
             var path = Input("فایل اطلاعات روی این رایانه", _file, _ => { }, 0);
@@ -95,10 +119,22 @@ class LoginForm : Form
             existing.Click += (_, _) => Choose(new OpenFileDialog());
             fresh.Click += (_, _) => Choose(new SaveFileDialog { OverwritePrompt = false, FileName = Path.GetFileName(Settings.LocalData) });
             _fields.Controls.AddRange(existing, fresh);
+            _y += 46;
+            try { _data = LocalStore.Open(_file, _new); }
+            catch (StoreException e) { Say(e.Message, Bad); return; }
+            if (_data.Account is { } account)
+            {
+                _name = Input("نام کاربری", account.User, _ => { }, 50);
+                _password = Input("رمز عبور", "", _ => { }, 128);
+                _password.UseSystemPasswordChar = true;
+                _reset.Visible = true;
+                return;
+            }
+            _enter.Text = "باز کردن فایل ورود";
             _fields.Controls.Add(new Label
             {
-                Bounds = new(0, S(_y + 48), S(336), S(150)), ForeColor = Mute,
-                Text = (File.Exists(_file) ? "با «ورود» همین فایل باز می‌شود." : _new ? "این فایل هنوز نیست و با «ورود» ساخته می‌شود." : "این فایل پیدا نشد.") + "\n\nبار اول فایلی را که دفتر فرستاده است با «ورود فایل» باز کنید تا فهرست مشاغل و ماشین‌آلات بیاید. سپس گزارش‌ها را با «خروجی فایل» برای دفتر بفرستید.",
+                Bounds = new(0, S(_y), S(336), S(130)), ForeColor = Mute,
+                Text = "برای شروع، فایل ورودی را که دفتر به شما داده است باز کنید و نام کاربری و رمز خود را انتخاب کنید.\n\nاز آن پس این رایانه فقط «بدون اتصال» و برای همان پیمانکار کار می‌کند." + (File.Exists(_file) ? " اطلاعات قبلی این رایانه می‌ماند." : ""),
             });
             return;
         }
@@ -196,9 +232,15 @@ class LoginForm : Form
         {
             if (_settings.Mode == Offline)
             {
-                var store = LocalStore.Open(_file, _new);
-                (_settings.DataFile, _new) = (_file, false);
-                await Finish(store, "بدون اتصال", "این رایانه");
+                // The file may be back since, such as on a drive that was plugged in.
+                if (_data == null) Show(Offline);
+                else if (_data.Account == null) await LoadLogin();
+                else
+                {
+                    var (store, name, password) = (LocalStore.Open(_file, false), _name.Text, _password.Text);
+                    await Task.Run(() => store.SignIn(name, password));
+                    await Proceed(store);
+                }
                 return;
             }
             if (!HasServer()) return;
@@ -208,7 +250,30 @@ class LoginForm : Form
             await SqlStore.SignedIn(connection, user, "شبکه دفتر");
             await Finish(new SqlStore(connection, user, null), "شبکه دفتر", user);
         });
-        if (_error.Text != "" && _settings.Mode == Office) { _password.Focus(); _password.SelectAll(); }
+        if (_error.Text != "") { _password.Focus(); _password.SelectAll(); }
+    }
+
+    /// <summary>The first time, and again after a forgotten password: the office's file allows a new user name and password. What is stored stays.</summary>
+    async Task LoadLogin()
+    {
+        using var open = new OpenFileDialog { Filter = ExchangeFiles.Filter };
+        if (open.ShowDialog(this) != DialogResult.OK) return;
+        var store = LocalStore.Open(_file, _new);
+        ExchangeFile file;
+        try { file = Exchange.Open(open.FileName); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new StoreException("فایل باز نشد. دسترسی به آن را بررسی کنید.", e); }
+        store.CheckLogin(file);
+        if (store.Unnamed && !Confirm(this, $"روی این رایانه از قبل گزارش هست. آیا همه مال «{file.Contractor}» است؟")) return;
+        using var form = new AccountForm(store, file);
+        if (form.ShowDialog(this) != DialogResult.OK) return;
+        _settings.Locked = true;
+        await Proceed(store);
+    }
+
+    Task Proceed(LocalStore store)
+    {
+        (_settings.DataFile, _new) = (_file, false);
+        return Finish(store, store.Account!.Contractor, store.Account.User);
     }
 
     /// <summary>Runs one job with the form locked, and shows what went wrong.</summary>
@@ -221,7 +286,7 @@ class LoginForm : Form
         finally { SetBusy(false); }
     }
 
-    void SetBusy(bool busy) => _modes.Enabled = _fields.Enabled = _enter.Enabled = _test.Enabled = _sample.Enabled = _setup.Enabled = !busy;
+    void SetBusy(bool busy) => _modes.Enabled = _fields.Enabled = _enter.Enabled = _test.Enabled = _sample.Enabled = _setup.Enabled = _reset.Enabled = _unlock.Enabled = !busy;
 
     /// <summary>Stays open until the main window is in sight, so the desktop never shows between the two.</summary>
     async Task Finish(IReportStore store, string source, string user)
@@ -231,5 +296,26 @@ class LoginForm : Form
         Main.Show();
         await Main.InSight;
         DialogResult = DialogResult.OK;
+    }
+}
+
+/// <summary>The contractor chooses the one user name and password of this computer.</summary>
+class AccountForm(LocalStore store, ExchangeFile file) : AskForm($"ورود {file.Contractor}", "ذخیره و ورود", ("نام کاربری دلخواه", store.Account?.User ?? "", false), ("رمز عبور دلخواه", "", true), ("تکرار رمز", "", true))
+{
+    protected override Task Accept()
+    {
+        var (user, password) = (Boxes[0].Text, Boxes[1].Text);
+        return password != Boxes[2].Text ? throw new StoreException("دو رمز یکی نیستند.") : Task.Run(() => store.SetLogin(file, user, password));
+    }
+}
+
+/// <summary>For an office computer that was locked by mistake.</summary>
+class UnlockForm() : AskForm("رفع قفل بدون اتصال", "رفع قفل", ("رمز مدیر برنامه", "", true))
+{
+    protected override async Task Accept()
+    {
+        var password = Boxes[0].Text;
+        if (Settings.AdminHash is not { } hash) throw new StoreException("این نسخه برنامه رمز مدیر ندارد.");
+        if (!await Task.Run(() => Passwords.IsAdmin(password, hash))) throw new StoreException("رمز مدیر درست نیست.");
     }
 }

@@ -147,6 +147,14 @@ public class AccessTests : OldDatabase
     }
 
     [Fact]
+    public void Administrator_password_is_checked_without_a_server()
+    {
+        var hash = Hash(AdminPassword);
+        Assert.True(Passwords.IsAdmin(AdminPassword, hash));
+        Assert.False(Passwords.IsAdmin(AdminPassword + "x", hash));
+    }
+
+    [Fact]
     public void Rights_name_every_part_of_the_app()
     {
         Assert.Equal(2, Access.Level(null, Store));
