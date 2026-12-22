@@ -23,7 +23,7 @@ static class Program
         {
             using var login = new LoginForm();
             if (login.ShowDialog() != DialogResult.OK) return;
-            using var main = new MainForm(login.Store!, login.Source, login.User);
+            using var main = login.Main!;
             Application.Run(main);
             again = main.SignedOut;
         }
