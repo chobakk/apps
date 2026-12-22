@@ -32,7 +32,7 @@ class MainForm : Form
     EntryGrid? _grid;
     string _module = Daily;
     RegisterPage? _page;
-    Control _side = null!;
+    Control _side = null!, _host = null!;
 
     public MainForm(IReportStore store, string source, string user)
     {
@@ -167,8 +167,20 @@ class MainForm : Form
             return;
         }
         (_module, _dirty) = (module, false);
-        Render();
-        if (module == Daily) await Open(_report.ReportDate);
+        Redraw(_host, false);
+        var load = Task.CompletedTask;
+        try
+        {
+            ShowPage();
+            load = module == Daily ? Open(_report.ReportDate) : _page?.Loaded ?? load;
+            await Briefly(load);
+        }
+        finally
+        {
+            // After another click the newer switch does this.
+            if (module == _module) Redraw(_host, true);
+        }
+        if (module == Daily) await load;
     }
 
     async Task Import()
@@ -232,19 +244,28 @@ class MainForm : Form
     {
         SuspendLayout();
         foreach (var old in Controls.Cast<Control>().ToList()) old.Dispose();
-        _calendar?.Dispose();
-        (BackColor, ForeColor, FormCaptionBackColor, _page) = (Chrome, Ink, Nav, null);
+        (BackColor, ForeColor, FormCaptionBackColor) = (Chrome, Ink, Nav);
         FormCaptionTextColor = NavInk;
         // Docking runs from the last added control to the first, so the filling one goes in first.
-        if (_module == Daily) Controls.Add(_main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), S(14), S(24), S(20)) });
-        else Controls.Add(_module == Printouts ? new ReportsPage(_store, _lookups) : _page = new RegisterPage(_store, _module, _lookups));
+        Controls.Add(_host = new Panel { Dock = DockStyle.Fill });
         Controls.Add(_side = SideBar());
+        ShowPage();
+        ResumeLayout(true);
+    }
+
+    /// <summary>Builds the chosen module next to the side bar.</summary>
+    void ShowPage()
+    {
+        foreach (var old in _host.Controls.Cast<Control>().ToList()) old.Dispose();
+        _calendar?.Dispose();
+        _page = null;
         if (_module == Daily)
         {
+            _host.Controls.Add(_main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), S(14), S(24), S(20)) });
             Calendar();
             ShowReport();
         }
-        ResumeLayout(true);
+        else _host.Controls.Add(_module == Printouts ? new ReportsPage(_store, _lookups) : _page = new RegisterPage(_store, _module, _lookups));
     }
 
     void ShowSide()
@@ -255,6 +276,7 @@ class MainForm : Form
 
     void ShowReport()
     {
+        Redraw(_main, false);
         _main.SuspendLayout();
         foreach (var old in _main.Controls.Cast<Control>().ToList()) old.Dispose();
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(4), S(2), S(12)) };
@@ -274,6 +296,7 @@ class MainForm : Form
         UpdateFigures();
         FillDays();
         _main.ResumeLayout(true);
+        Redraw(_main, true);
     }
 
     Control SideBar()

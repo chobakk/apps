@@ -34,6 +34,9 @@ partial class RegisterPage : Panel
     int _skip, _total, _load;
     bool _dirty, _loading, _saving, _refused;
 
+    /// <summary>The first load of the rows.</summary>
+    public Task Loaded { get; private set; } = Task.CompletedTask;
+
     public RegisterPage(IReportStore store, string module, Lookups lookups)
     {
         var registers = Registers.All.Where(r => r.Module == module && (lookups.Office || r.Open)).ToArray();
@@ -59,7 +62,7 @@ partial class RegisterPage : Panel
     protected override async void OnCreateControl()
     {
         base.OnCreateControl();
-        if (_load == 0) await LoadRows();
+        if (_load == 0) await (Loaded = LoadRows());
     }
 
     /// <summary>False while saving, or when the user wants to keep the unsaved changes.</summary>
@@ -185,8 +188,12 @@ partial class RegisterPage : Panel
         _removed.Clear();
         _box.Text = "";
         _typing.Stop();
+        Redraw(_table, false);
         ShowRows();
-        await LoadRows();
+        var load = LoadRows();
+        await Briefly(load);
+        if (register == _register) Redraw(_table, true);
+        await load;
     }
 
     void Touch()
