@@ -40,6 +40,7 @@ class MainForm : Form
     Control _side = null!, _host = null!;
 
     public bool SignedOut { get; private set; }
+    public Task InSight { get; }
 
     public MainForm(IReportStore store, string source, string user)
     {
@@ -54,7 +55,7 @@ class MainForm : Form
             (StartPosition, Bounds) = (FormStartPosition.Manual, last);
         if (Settings.Current.Maximized) WindowState = FormWindowState.Maximized;
         Render();
-        Shown += async (_, _) => await Start();
+        InSight = ShowWhole(this, Start);
         FormClosing += (_, e) => e.Cancel = !SignedOut && (_busy || !MayLeave());
         FormClosed += (_, _) =>
         {
@@ -76,6 +77,7 @@ class MainForm : Form
         }
         Switch(page);
         ShowSide();
+        await (_page?.Loaded ?? Task.CompletedTask);
     }
 
     IEnumerable<string> Modules => Registers.All.Where(r => _lookups.Office || r.Open).Select(r => r.Module).Distinct().Prepend(Archive).Prepend(Daily).Append(Printouts).Where(m => Access.Level(_lookups.Rights, m) > 0);
@@ -446,6 +448,8 @@ class MainForm : Form
             module.CheckedChanged += (_, _) => { if (module.Checked) BeginInvoke(() => Switch(name)); };
             modules.Controls.Add(module);
         }
+        // On a low window all of them still have to fit above the user's card.
+        modules.Resize += (_, _) => { foreach (Control module in modules.Controls) module.Height = Math.Min(S(42), modules.Height / modules.Controls.Count - module.Margin.Vertical); };
 
         var user = new Card { Dock = DockStyle.Bottom, Height = S(174 + (_store is IAccount ? 34 : 0) + (_store is SqlStore ? 34 : 0)), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = NavHigh };
