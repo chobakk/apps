@@ -480,7 +480,7 @@ partial class RegisterPage : Panel, IShortcuts
             await Search();
         };
         bar.Controls.Add(_state);
-        bar.Controls.Add(new Field(_box) { Dock = DockStyle.Right, Width = S(260) });
+        bar.Controls.Add(new Field(_box) { Dock = DockStyle.Right, Width = S(200) });
         bar.Controls.Add(new Label { Text = "جستجو", ForeColor = Mute, Dock = DockStyle.Right, Width = TextWidth("جستجو", Body) + S(12), TextAlign = ContentAlignment.MiddleLeft });
         bar.Controls.Add(new Label { Text = module, Font = Title, Dock = DockStyle.Right, Width = TextWidth(module, Title) + S(28), TextAlign = ContentAlignment.MiddleLeft });
         bar.Controls.Add(actions);

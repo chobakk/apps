@@ -9,20 +9,21 @@ namespace ContractorApp.App;
 /// <summary>The one place for colours, type sizes and spacing.</summary>
 static class Ui
 {
-    static readonly PrivateFontCollection Fonts = new();
+    static readonly PrivateFontCollection Fonts = new(), Signs = new();
     static float _scale = 1;
 
     public static readonly Icon AppIcon = new(typeof(Ui), "app.ico");
 
     public static bool Dark { get; private set; }
-    /// <summary>Chrome is the background, Page a card on it, Nav the dark side bar, which stays dark in both themes.</summary>
-    public static Color Chrome, Page, Head, Line, Edge, Ink, Mute, Accent, OnAccent, Strong, Pick, Hover, Bad, BadPage, Good, GoodPage, Warm, WarmPage, Cool, CoolPage, Nav, NavHigh, NavInk, NavMute;
-    public static Font Small = null!, Body = null!, Bold = null!, Heading = null!, Title = null!, Figure = null!;
+    /// <summary>Chrome is the background, Page a card on it, Nav the side bar. Rim is the border of what can be clicked, Lip the lower edge of the main button.</summary>
+    public static Color Chrome, Page, Head, Line, Edge, Ink, Mute, Accent, OnAccent, Strong, Pick, Hover, Bad, BadPage, Good, GoodPage, Warm, WarmPage, Cool, CoolPage, Nav, NavHigh, NavInk, NavMute, Rim, Lip;
+    public static Font Small = null!, Body = null!, Bold = null!, Heading = null!, Title = null!, Figure = null!, Icons = null!, BigIcons = null!;
 
     public static void Init(bool dark)
     {
         foreach (var file in new[] { "Vazirmatn-Regular.ttf", "Vazirmatn-Bold.ttf" })
             Fonts.AddFontFile(Path.Combine(AppContext.BaseDirectory, "Fonts", file));
+        Signs.AddFontFile(Path.Combine(AppContext.BaseDirectory, "Fonts", "lucide-subset.ttf"));
         using (var g = Graphics.FromHwnd(0)) _scale = g.DpiX / 96;
         Body = new Font(Fonts.Families[0], 9.75f);
         Bold = new Font(Fonts.Families[0], 9.75f, FontStyle.Bold);
@@ -30,6 +31,8 @@ static class Ui
         Heading = new Font(Fonts.Families[0], 12f, FontStyle.Bold);
         Title = new Font(Fonts.Families[0], 17f, FontStyle.Bold);
         Figure = new Font(Fonts.Families[0], 19f, FontStyle.Bold);
+        Icons = new Font(Signs.Families[0], S(17), GraphicsUnit.Pixel);
+        BigIcons = new Font(Signs.Families[0], S(24), GraphicsUnit.Pixel);
         SetTheme(dark);
     }
 
@@ -43,7 +46,8 @@ static class Ui
         Accent = C(0xF2A93B, 0xF2A93B); OnAccent = C(0x16202E, 0x16202E); Strong = C(0xE0892B, 0xF2A93B); Pick = C(0xFDF0DC, 0x3B3423);
         Bad = C(0x8A2A17, 0xF1A08F); BadPage = C(0xFBE8E4, 0x432A26); Good = C(0x1E5A32, 0x9FD9B0); GoodPage = C(0xE3F3E8, 0x1E3A2A);
         Warm = C(0x7A4A0B, 0xF5C880); WarmPage = C(0xFDF0DC, 0x3B3423); Cool = C(0x1D3F63, 0xA9C6E6); CoolPage = C(0xEAF0F7, 0x24374D);
-        Nav = C(0x16202E, 0x0A0F16); NavHigh = C(0x243246, 0x1F2B3C); NavInk = C(0xF3F1EC, 0xECE9E2); NavMute = C(0x9AA6B5, 0x9AA6B5);
+        Nav = C(0xFFFFFF, 0x0A0F16); NavHigh = C(0xFAF8F4, 0x1F2B3C); NavInk = C(0x1B2330, 0xECE9E2); NavMute = C(0x5B6472, 0x9AA6B5);
+        Rim = C(0xCBC4B5, 0x46566D); Lip = C(0xC27A1C, 0xB4771F);
     }
 
     public static int S(int px) => (int)Math.Round(px * _scale);
@@ -70,6 +74,68 @@ static class Ui
         using var pen = new Pen(border);
         g.FillPath(brush, path);
         g.DrawPath(pen, path);
+    }
+
+    /// <summary>A box that stands a little above the page, on a lower edge in the colour of its border.</summary>
+    public static void Raised(Graphics g, Rectangle r, Color fill, Color border, int corner)
+    {
+        Box(g, r, border, border, corner);
+        Box(g, r with { Height = r.Height - S(2) }, fill, border, corner);
+    }
+
+    /// <summary>The ring that shows where the keyboard is.</summary>
+    public static void Focus(Graphics g, Rectangle r, Color fill, Color ink) => Box(g, Rectangle.Inflate(r, -S(3), -S(3)), fill, ink, 14);
+
+    /// <summary>The signs of the menu and the buttons by their caption, so that a command looks the same on every page. The codes are those of the Lucide font.</summary>
+    static readonly Dictionary<string, char> SignOf = new()
+    {
+        ["گزارش روزانه"] = '\uE086', ["انبار"] = '\uE3E6', ["صورت‌وضعیت"] = '\uE5AC', ["پایپینگ"] = '\uE53E', ["مدارک"] = '\uE247', ["اطلاعات پایه"] = '\uE0AD', ["گزارش‌ها و چاپ"] = '\uE2A3',
+        ["پوسته تیره"] = '\uE11E', ["پوسته روشن"] = '\uE178', ["مدیریت دسترسی"] = '\uE1FF', ["تغییر رمز عبور"] = '\uE4A3', ["خروج و تغییر کاربر"] = '\uE10E', ["درباره برنامه"] = '\uE0F9',
+        ["رفتن به امروز"] = '\uE2B7', ["چاپ"] = '\uE141', ["خروجی فایل"] = '\uE32A', ["ساخت فایل"] = '\uE32A', ["ورود فایل"] = '\uE318', ["انتخاب فایل"] = '\uE247', ["خروجی اکسل"] = '\uE326', ["ورود از اکسل"] = '\uE326',
+        ["لغو تغییرات"] = '\uE2A1', ["ذخیره گزارش"] = '\uE14D', ["ذخیره"] = '\uE14D', ["ارسال گزارش"] = '\uE152', ["افزودن ردیف"] = '\uE13D', ["حذف ردیف"] = '\uE18E', ["حذف"] = '\uE18E', ["ویرایش"] = '\uE1F9', ["سربرگ"] = '\uE1F9',
+        ["جدیدتر"] = '\uE06F', ["قبل"] = '\uE06F', ["\u203A"] = '\uE06F', ["قدیمی‌تر"] = '\uE06E', ["بعد"] = '\uE06E', ["\u2039"] = '\uE06E', ["\u2212"] = '\uE11C', ["+"] = '\uE13D',
+        ["نمایش"] = '\uE0BA', ["پیش‌نمایش"] = '\uE0BA', ["مشاهده با داده نمونه"] = '\uE0BA', ["باز کردن گزارش"] = '\uE0BA', ["جستجو"] = '\uE151', ["فهرست"] = '\uE106', ["آزمایش اتصال"] = '\uE45C', ["راه‌اندازی پایگاه داده"] = '\uE0AD', ["ورود"] = '\uE10D',
+        ["افزودن فرد"] = '\uE1A2', ["تیم تازه"] = '\uE1A4', ["ساخت رمز"] = '\uE4A3', ["بارگذاری دوباره"] = '\uE145', ["بررسی به‌روزرسانی"] = '\uE145', ["انتخاب"] = '\uE06C', ["اعمال"] = '\uE06C',
+    };
+    public const char Trash = '\uE18E', Calendar = '\uE2B9', People = '\uE1A4', Truck = '\uE194', Hammer = '\uE0EC', Done = '\uE07C', Empty = '\uE0F7', Find = '\uE0CB', Locked = '\uE10B';
+
+    /// <summary>Zero for a caption without a sign.</summary>
+    public static char Sign(string caption) => SignOf.GetValueOrDefault(caption);
+
+    public static void DrawSign(Graphics g, char sign, Rectangle r, Color color, bool big = false)
+    {
+        g.TextRenderingHint = TextRenderingHint.AntiAlias;
+        using var brush = new SolidBrush(color);
+        using var center = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        // The letters of Vazirmatn stand a little above the middle of their line.
+        g.DrawString($"{sign}", big ? BigIcons : Icons, brush, big ? r : r with { Y = r.Y - S(1) }, center);
+    }
+
+    /// <summary>What stands in the place of a table that has nothing to show.</summary>
+    public static Control Nothing(string text, char sign) => new Drawing((g, r) =>
+    {
+        var circle = new Rectangle(r.X + (r.Width - S(64)) / 2, r.Y + (r.Height - S(110)) / 2, S(64), S(64));
+        Box(g, circle, Pick, Pick, 64);
+        DrawSign(g, sign, circle, Warm, true);
+        Text(g, text, Body, new Rectangle(r.X, circle.Bottom + S(12), r.Width, S(30)), Mute);
+    }) { Dock = DockStyle.Fill, AccessibleName = text };
+
+    /// <summary>The front of a steel shed, drawn along the floor of the area: columns, a roof truss and the bays behind each other.</summary>
+    public static void DrawShed(Graphics g, Rectangle r, Color color)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var pen = new Pen(color, S(3) / 2f);
+        var (floor, eave, ridge, step) = (r.Bottom - 1, r.Y + r.Height * 0.62f, r.Y + r.Height * 0.2f, r.Width / 8f);
+        float Roof(int i) => ridge + (eave - S(8) - ridge) * Math.Abs(i - 4) / 4f;
+        g.DrawLine(pen, r.X, eave, r.Right, eave);
+        for (var i = 0; i <= 8; i++)
+        {
+            var x = r.X + i * step;
+            g.DrawLine(pen, x, Roof(i), x, i % 4 == 0 && i != 4 ? floor : eave);
+            if (i == 8) break;
+            g.DrawLine(pen, x, Roof(i), x + step, Roof(i + 1));
+            g.DrawLine(pen, i < 4 ? x : x + step, eave, i < 4 ? x + step : x, Roof(i < 4 ? i + 1 : i));
+        }
     }
 
     public static void DrawLogo(Graphics g, Rectangle r)
@@ -237,7 +303,7 @@ class Card : Panel
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         e.Graphics.Clear(Parent!.BackColor);
-        Ui.Box(e.Graphics, Size, BackColor, BackColor == Ui.Page ? Ui.Line : BackColor, 26);
+        Ui.Raised(e.Graphics, ClientRectangle, BackColor, Ui.Line, 20);
     }
 }
 
@@ -260,41 +326,74 @@ class Drawing : Control
     }
 }
 
+/// <summary>Primary is the main command of a page, Plain stands beside it, Quiet is for the rest and lies flat.</summary>
 enum Look { Plain, Primary, Quiet }
 
 class ActionButton : Button
 {
     readonly Look _look;
-    bool _hover;
+    readonly char _sign;
+    readonly bool _signOnly;
+    bool _hover, _down;
 
-    public ActionButton(string text, Look look = Look.Plain)
+    public ActionButton(string text, Look look = Look.Plain, char sign = '\0')
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         // Any other style is handed to Windows to draw in dark mode.
         (FlatStyle, _look, Text) = (FlatStyle.Flat, look, text);
-        Size = new Size(Ui.TextWidth(text, Ui.Bold) + Ui.S(look == Look.Quiet ? 18 : 32), Ui.S(36));
+        _sign = sign == 0 ? Ui.Sign(text) : sign;
+        _signOnly = _sign != 0 && text.Length == 1;
+        Size = new Size(_signOnly ? Ui.S(38) : Ui.TextWidth(text, Ui.Bold) + Ui.S(_sign == 0 ? 32 : 46), Ui.S(36));
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { _down = true; base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { _down = false; base.OnMouseUp(e); }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var surface = Parent!.BackColor;
+        var g = e.Graphics;
+        g.Clear(Parent!.BackColor);
         var (fill, border, ink) = (_look, Enabled, _hover) switch
         {
-            (Look.Quiet, true, true) => (Ui.Hover, Ui.Hover, Ui.Ink),
-            (Look.Quiet, _, _) => (surface, surface, Enabled ? Ui.Ink : Ui.Edge),
             (_, false, _) => (Ui.Head, Ui.Line, Ui.Edge),
-            (Look.Primary, _, true) => (Ui.Strong, Ui.Strong, Ui.OnAccent),
-            (Look.Primary, _, _) => (Ui.Accent, Ui.Accent, Ui.OnAccent),
-            _ => (_hover ? Ui.Hover : Ui.Page, Ui.Line, Ui.Ink),
+            (Look.Primary, _, true) => (Ui.Strong, Ui.Lip, Ui.OnAccent),
+            (Look.Primary, _, _) => (Ui.Accent, Ui.Lip, Ui.OnAccent),
+            (_, _, true) => (Ui.Pick, Ui.Strong, Ui.Ink),
+            _ => (Ui.Page, Ui.Rim, Ui.Ink),
         };
-        e.Graphics.Clear(surface);
-        Ui.Box(e.Graphics, Size, fill, border, 20);
-        if (Focused && ShowFocusCues)
-            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -Ui.S(3), -Ui.S(3)), ink, fill);
-        Ui.Text(e.Graphics, Text, _look == Look.Primary && Enabled ? Ui.Bold : Ui.Body, ClientRectangle, ink);
+        // Quiet ones stand side by side without a gap of their own.
+        var box = _look == Look.Quiet ? Rectangle.Inflate(ClientRectangle, -Ui.S(3), -Ui.S(1)) : ClientRectangle;
+        var pressed = Enabled && _hover && _down;
+        if (_look != Look.Quiet && Enabled && !pressed)
+        {
+            Ui.Raised(g, box, fill, border, 18);
+            box.Height -= Ui.S(2);
+        }
+        else
+        {
+            // Pressed, the button goes down onto its lower edge.
+            if (_look != Look.Quiet) box = box with { Y = box.Y + Ui.S(2), Height = box.Height - Ui.S(2) };
+            Ui.Box(g, box, fill, border, 18);
+        }
+        if (Focused && ShowFocusCues) Ui.Focus(g, box, fill, _look == Look.Primary ? ink : Ui.Strong);
+        var font = _look == Look.Primary ? Ui.Bold : Ui.Body;
+        if (_sign == 0)
+        {
+            Ui.Text(g, Text, font, box, ink);
+            return;
+        }
+        var signInk = !Enabled || _look == Look.Primary ? ink : _sign == Ui.Trash ? Ui.Bad : _hover ? Ui.Warm : Ui.Mute;
+        if (_signOnly)
+        {
+            Ui.DrawSign(g, _sign, box, signInk);
+            return;
+        }
+        // Sign and caption are centred as one; the caption gets the free room on its far side, so it is never cut.
+        var right = box.Right - Math.Max(Ui.S(8), (box.Width - Ui.TextWidth(Text, font) - Ui.S(23)) / 2);
+        Ui.DrawSign(g, _sign, new Rectangle(right - Ui.S(18), box.Y, Ui.S(18), box.Height), signInk);
+        Ui.Text(g, Text, font, Rectangle.FromLTRB(box.X, box.Y, right - Ui.S(23), box.Bottom), ink, TextFormatFlags.Right);
     }
 }
 
@@ -302,7 +401,10 @@ class ActionButton : Button
 class TabButton : RadioButton
 {
     readonly string _caption;
+    string _count = "";
     bool _hover;
+
+    int Badge => Ui.TextWidth(_count, Ui.Small) + Ui.S(14);
 
     public TabButton(string caption)
     {
@@ -316,7 +418,8 @@ class TabButton : RadioButton
     public void SetCount(string count)
     {
         Text = $"{_caption} {count}".Trim();
-        Size = new Size(Ui.TextWidth(Text, Ui.Bold) + Ui.S(24), Ui.S(41));
+        _count = count.Trim('(', ')');
+        Size = new Size(Ui.TextWidth(_caption, Ui.Bold) + Ui.S(24) + (_count == "" ? 0 : Badge + Ui.S(6)), Ui.S(41));
         Invalidate();
     }
 
@@ -326,15 +429,23 @@ class TabButton : RadioButton
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.Clear(Parent!.BackColor);
-        using var accent = new SolidBrush(Ui.Strong);
-        if (Checked) e.Graphics.FillRectangle(accent, 0, Height - Ui.S(3), Width, Ui.S(3));
-        if (Focused && ShowFocusCues)
-            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -Ui.S(4), -Ui.S(6)), Ui.Ink, Parent.BackColor);
-        Ui.Text(e.Graphics, Text, Checked ? Ui.Bold : Ui.Body, ClientRectangle, Checked || _hover ? Ui.Ink : Ui.Mute);
+        var (ink, mark) = (Checked || _hover ? Ui.Ink : Ui.Mute, new Rectangle(Ui.S(6), Height - Ui.S(4), Width - Ui.S(12), Ui.S(4)));
+        if (Checked || _hover) Ui.Box(e.Graphics, mark, Checked ? Ui.Strong : Ui.Line, Checked ? Ui.Strong : Ui.Line, 4);
+        if (Focused && ShowFocusCues) Ui.Focus(e.Graphics, new Rectangle(0, 0, Width, Height - Ui.S(3)), Parent.BackColor, Ui.Strong);
+        var caption = ClientRectangle;
+        if (_count != "")
+        {
+            var badge = new Rectangle(Ui.S(11), (Height - Ui.S(20)) / 2, Badge, Ui.S(20));
+            var fill = Checked ? Ui.Pick : Ui.Hover;
+            Ui.Box(e.Graphics, badge, fill, fill, 20);
+            Ui.Text(e.Graphics, _count, Ui.Small, badge, Checked ? Ui.Warm : Ui.Mute);
+            caption = Rectangle.FromLTRB(badge.Right, 0, Width - Ui.S(4), Height);
+        }
+        Ui.Text(e.Graphics, _caption, Checked ? Ui.Bold : Ui.Body, caption, ink);
     }
 }
 
-/// <summary>One entry of the dark side bar, or of a list of choices on a card.</summary>
+/// <summary>One entry of the side bar, or of a list of choices on a card.</summary>
 class NavButton : RadioButton
 {
     // Asked at every paint: the side bar stays, and a missed leave message would keep a flag set.
@@ -348,19 +459,19 @@ class NavButton : RadioButton
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var (surface, dark) = (Parent!.BackColor, Parent.BackColor == Ui.Nav);
+        var (surface, over, sign) = (Parent!.BackColor, Hover, Ui.Sign(Text));
         e.Graphics.Clear(surface);
-        var fill = Checked ? dark ? Ui.NavHigh : Ui.Pick : surface;
-        if (Checked) Ui.Box(e.Graphics, Size, fill, fill, 20);
-        using var mark = new SolidBrush(Ui.Accent);
-        if (Checked) e.Graphics.FillRectangle(mark, Width - Ui.S(14), Height / 2 - Ui.S(8), Ui.S(3), Ui.S(16));
-        var ink = dark ? Checked || Hover ? Ui.NavInk : Ui.NavMute : Checked || Hover ? Ui.Ink : Ui.Mute;
-        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -Ui.S(4), -Ui.S(4)), ink, fill);
-        Ui.Text(e.Graphics, Text, Checked ? Ui.Bold : Ui.Body, new Rectangle(Ui.S(8), 0, Width - Ui.S(30), Height), ink, TextFormatFlags.Right);
+        var fill = Checked ? Ui.Pick : over ? Ui.Hover : surface;
+        if (Checked || over) Ui.Box(e.Graphics, Size, fill, fill, 20);
+        if (Checked) Ui.Box(e.Graphics, new Rectangle(Width - Ui.S(9), Height / 2 - Ui.S(9), Ui.S(5), Ui.S(18)), Ui.Strong, Ui.Strong, 5);
+        var ink = Checked || over ? Ui.Ink : Ui.Mute;
+        if (Focused && ShowFocusCues) Ui.Focus(e.Graphics, ClientRectangle, fill, Ui.Strong);
+        if (sign != 0) Ui.DrawSign(e.Graphics, sign, new Rectangle(Width - Ui.S(38), 0, Ui.S(20), Height), Checked ? Ui.Strong : ink);
+        Ui.Text(e.Graphics, Text, Checked ? Ui.Bold : Ui.Body, new Rectangle(Ui.S(4), 0, Width - Ui.S(sign == 0 ? 26 : 52), Height), ink, TextFormatFlags.Right);
     }
 }
 
-/// <summary>A quiet command on the dark side bar.</summary>
+/// <summary>A quiet command on the side bar.</summary>
 class NavLink : Button
 {
     public NavLink()
@@ -375,8 +486,11 @@ class NavLink : Button
     {
         e.Graphics.Clear(Parent!.BackColor);
         var over = ClientRectangle.Contains(PointToClient(MousePosition));
-        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, ClientRectangle, Ui.NavInk, Parent.BackColor);
-        Ui.Text(e.Graphics, Text, Ui.Body, ClientRectangle, over ? Ui.Accent : Ui.NavInk, TextFormatFlags.Right);
+        var fill = over ? Ui.Pick : Parent.BackColor;
+        if (over) Ui.Box(e.Graphics, Size, fill, fill, 14);
+        if (Focused && ShowFocusCues) Ui.Focus(e.Graphics, ClientRectangle, fill, Ui.Strong);
+        Ui.DrawSign(e.Graphics, Ui.Sign(Text), new Rectangle(Width - Ui.S(22), 0, Ui.S(18), Height), over ? Ui.Warm : Ui.NavMute);
+        Ui.Text(e.Graphics, Text, Ui.Body, new Rectangle(Ui.S(4), 0, Width - Ui.S(34), Height), Ui.NavInk, TextFormatFlags.Right);
     }
 }
 
@@ -400,10 +514,10 @@ class WeatherButton : RadioButton
     {
         var g = e.Graphics;
         g.Clear(Parent!.BackColor);
-        var (fill, ink) = Checked ? (Ui.Dark ? Ui.Accent : Ui.Nav, Ui.Dark ? Ui.OnAccent : Ui.NavInk) : (_hover ? Ui.Hover : Ui.Page, Enabled ? Ui.Ink : Ui.Edge);
-        Ui.Box(g, Size, fill, Checked ? fill : Ui.Line, 20);
+        var (fill, ink) = (Checked ? Ui.Pick : _hover ? Ui.Hover : Ui.Page, Checked ? Ui.Warm : Enabled ? Ui.Ink : Ui.Edge);
+        Ui.Box(g, Size, fill, Checked ? Ui.Strong : Ui.Rim, 20);
+        if (Focused && ShowFocusCues) Ui.Focus(g, ClientRectangle, fill, Ui.Strong);
         Ui.Text(g, Text, Ui.Body, new Rectangle(Ui.S(6), 0, Width - Ui.S(40), Height), ink);
-        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -Ui.S(3), -Ui.S(3)), ink, fill);
 
         // Signs are drawn on a 24 x 24 field, like the design they come from.
         var scale = Ui.S(18) / 24f;
@@ -478,6 +592,9 @@ class Field : Panel
     {
         e.Graphics.Clear(Parent!.BackColor);
         var over = ClientRectangle.Contains(PointToClient(MousePosition));
-        Ui.Box(e.Graphics, Size, Ui.Page, _invalid ? Ui.Bad : _input.Focused ? Ui.Strong : over ? Ui.Edge : Ui.Line);
+        var border = _invalid ? Ui.Bad : _input.Focused ? Ui.Strong : over ? Ui.Edge : Ui.Rim;
+        Ui.Box(e.Graphics, Size, Ui.Page, border);
+        // A second line inside the first: the one in use has to be seen at once.
+        if (_input.Focused || _invalid) Ui.Box(e.Graphics, Rectangle.Inflate(ClientRectangle, -1, -1), Ui.Page, border, 14);
     }
 }

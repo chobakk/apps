@@ -492,7 +492,7 @@ class MainForm : Form
         _pages[module] = page = module switch
         {
             Daily => _main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), S(14), S(24), S(20)) },
-            "" => new Label { Text = "هنوز هیچ بخشی از برنامه برای شما باز نشده است. از مدیر برنامه بخواهید.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute },
+            "" => Nothing("هنوز هیچ بخشی از برنامه برای شما باز نشده است. از مدیر برنامه بخواهید.", Locked),
             Printouts => new ReportsPage(_store, _lookups),
             Archive => new ReportsPage(_store, _lookups, day => BeginInvoke(() => ShowDay(day)), _search),
             _ => new RegisterPage(_store, module, _lookups),
@@ -578,6 +578,7 @@ class MainForm : Form
         }) { Dock = DockStyle.Top, Height = S(50), AccessibleName = $"{_user}، {_source}" });
 
         side.Controls.Add(new UpdateBar(true) { Bounds = new Rectangle(S(16), S(62), S(192), S(22)) });
+        Ruled(side, DockStyle.Left);
         side.Controls.Add(modules);
         side.Controls.Add(user);
         side.Controls.Add(new Drawing((g, r) =>
@@ -664,7 +665,7 @@ class MainForm : Form
         }) { Dock = DockStyle.Left, Width = S(150) };
 
         // The middle button shows the date and opens the list of days.
-        _date = new ActionButton(Shamsi.Long(_report.ReportDate)) { Dock = DockStyle.Left, Width = S(200), AccessibleName = "انتخاب روز" };
+        _date = new ActionButton(Shamsi.Long(_report.ReportDate), sign: Ui.Calendar) { Dock = DockStyle.Left, Width = S(200), AccessibleName = "انتخاب روز" };
         _date.Click += (_, _) =>
         {
             if (_busy) return;
@@ -726,22 +727,28 @@ class MainForm : Form
 
         var (gap, height) = (S(14), r.Height - S(14));
         var width = (r.Width - 3 * gap) / 4;
-        void Draw(int i, string name, string figure, string note, bool dark = false)
+        void Draw(int i, string name, string figure, string note, char sign)
         {
             var box = new Rectangle(r.Width - width - i * (width + gap), 0, width, height);
-            Box(g, box, dark ? Nav : Page, dark ? Nav : Line, 26);
+            Raised(g, box, Page, Line, 20);
+            var tile = new Rectangle(box.X + S(14), box.Y + S(12), S(42), S(42));
+            Box(g, tile, Pick, Pick, 20);
+            DrawSign(g, sign, tile, Warm, true);
             var text = Rectangle.Inflate(box, -S(16), 0);
-            Ui.Text(g, name, Body, text with { Y = S(8), Height = S(22) }, dark ? NavMute : Mute, TextFormatFlags.Right);
-            Ui.Text(g, Shamsi.Digits(figure), Figure, text with { Y = S(28), Height = S(36) }, dark ? Accent : Ink, TextFormatFlags.Right);
+            Ui.Text(g, name, Body, text with { Y = S(8), Height = S(22) }, Mute, TextFormatFlags.Right);
+            Ui.Text(g, Shamsi.Digits(figure), Figure, text with { Y = S(28), Height = S(36) }, Ink, TextFormatFlags.Right);
             if (note != "") Ui.Text(g, Shamsi.Digits(note), Small, text with { Y = S(64), Height = S(20) }, Mute, TextFormatFlags.Right);
         }
-        Draw(0, "نفرات حاضر", $"{present}", $"مستقیم {directPresent}، غیرمستقیم {present - directPresent}، استراحت {_report.ManPower.Sum(m => m.Resting())}");
-        Draw(1, "ماشین‌آلات فعال", $"{active}", $"آماده به کار {idle}، در تعمیر {broken}");
-        Draw(2, "فعالیت‌های روز", $"{_report.Narratives.Count}", $"با مقدار ثبت‌شده {_report.Narratives.Count(n => n.Qty > 0)}");
-        Draw(3, "تکمیل گزارش", $"{done} از {needed}", "", true);
-        var bar = new Rectangle(S(16), S(72), width - S(32), S(7));
-        Box(g, bar, NavHigh, NavHigh, 7);
-        if (done > 0) Box(g, bar with { X = bar.Right - bar.Width * done / needed, Width = bar.Width * done / needed }, Accent, Accent, 7);
+        Draw(0, "نفرات حاضر", $"{present}", $"مستقیم {directPresent}، غیرمستقیم {present - directPresent}، استراحت {_report.ManPower.Sum(m => m.Resting())}", Ui.People);
+        Draw(1, "ماشین‌آلات فعال", $"{active}", $"آماده به کار {idle}، در تعمیر {broken}", Truck);
+        Draw(2, "فعالیت‌های روز", $"{_report.Narratives.Count}", $"با مقدار ثبت‌شده {_report.Narratives.Count(n => n.Qty > 0)}", Hammer);
+        Draw(3, "تکمیل گزارش", $"{done} از {needed}", "", Done);
+        var part = (width - S(32)) / needed;
+        for (var i = 0; i < needed; i++)
+        {
+            var color = i < done ? Accent : Line;
+            Box(g, new Rectangle(S(16) + (needed - 1 - i) * part, S(70), part - S(4), S(8)), color, color, 8);
+        }
     }
 
     Control CheckCard()
@@ -885,11 +892,7 @@ class MainForm : Form
             // Without this the save button would stay off until the typed cell is left.
             _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid?.IsCurrentCellDirty == true) _save.Enabled = _undo.Enabled = true; };
         }
-        _entry.Controls.Add(_grid ?? (_tab == 3 ? Notes() : new Label
-        {
-            Text = "برای این روز فعالیتی ثبت نشده است.",
-            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute,
-        }));
+        _entry.Controls.Add(_grid ?? (_tab == 3 ? Notes() : Nothing("برای این روز فعالیتی ثبت نشده است." + (Writes ? " با «افزودن ردیف» شروع کنید." : ""), Empty)));
     }
 
     EntryGrid Activities() => EntryGrid.For(_report.Narratives, [

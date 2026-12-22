@@ -187,7 +187,7 @@ class ReportsPage : Panel, IShortcuts
         (_sheet, _grid, _print.Enabled, _excel.Enabled, _pdf.Enabled) = (null, null, false, false, false);
         ShowNote();
         _load++;
-        Fill(new Label { Text = "گزینه‌ها را انتخاب کنید و «نمایش» را بزنید.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
+        Fill(Nothing("گزینه‌ها را انتخاب کنید و «نمایش» را بزنید.", Find));
         ShowMessage("");
         if (_kind.Invoice && _invoice.Items.Count == 0 && IsHandleCreated) _ = LoadInvoices();
     }
