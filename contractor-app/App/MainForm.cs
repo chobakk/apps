@@ -187,9 +187,23 @@ class MainForm : Form
         catch (StoreException e) { if (!Stale()) ShowMessage(e.Message); }
     }
 
-    async Task LoadLookups()
+    /// <summary>True when the lists have changed since they were read; the pages made with the old ones are gone then.</summary>
+    async Task<bool> NewLookups()
     {
-        _lookups = await _store.GetLookups();
+        var old = _lookups;
+        await Busy(async () =>
+        {
+            var lookups = await _store.GetLookups();
+            if (!Same(lookups, old)) UseLookups(lookups);
+        });
+        return _lookups != old;
+    }
+
+    async Task LoadLookups() => UseLookups(await _store.GetLookups());
+
+    void UseLookups(Lookups lookups)
+    {
+        _lookups = lookups;
         // The lists were made with the old names and rights.
         foreach (var module in _pages.Keys.Where(m => m != Daily).ToList()) Drop(module);
         ShowSide();
@@ -289,10 +303,13 @@ class MainForm : Form
         if (module == Daily) _days = [];
         Redraw(_host, false);
         _still = true;
+        // Names added there are needed on every page.
+        var renamed = _module == Registers.Base && await NewLookups();
         // Unsaved changes were given up, and a printout is made anew each time.
         if (_module == Daily && _dirty) (_report, _dirty, _opened, _history) = (new() { ReportDate = _report.ReportDate }, false, false, new(new()));
         else if (_page is { Touched: true } || _module == Printouts) Drop(_module);
         _module = module;
+        if (renamed) ShowSide();
         // Loaded before: shown at once and read again behind it.
         var ready = module == Daily ? _opened : _page?.Loaded.IsCompleted == true;
         // Its days may have changed on the daily report since.
