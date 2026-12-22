@@ -40,7 +40,8 @@ public static partial class Excel
             foreach (var (index, (_, columns, rows)) in tabs.Index())
             {
                 var sheet = new StringBuilder($"""<worksheet xmlns="{Main}"><sheetViews><sheetView{(english ? "" : " rightToLeft=\"1\"")} workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>""");
-                foreach (var (i, c) in columns.Index()) sheet.Append($"""<col min="{i + 1}" max="{i + 1}" width="{Math.Max(c.Weight * 1.4, 10).ToString(CultureInfo.InvariantCulture)}" customWidth="1"/>""");
+                // The filter button covers part of the heading.
+                foreach (var (i, c) in columns.Index()) sheet.Append($"""<col min="{i + 1}" max="{i + 1}" width="{Math.Max(c.Weight * 1.4, c.Title.Split(' ').Max(word => word.Length) + 7).ToString(CultureInfo.InvariantCulture)}" customWidth="1"/>""");
                 sheet.Append("</cols><sheetData>");
                 void Row(IEnumerable<object> cells, int style)
                 {

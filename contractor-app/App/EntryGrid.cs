@@ -448,6 +448,8 @@ class EntryGrid : DataGridView
 
     protected override void OnPaint(PaintEventArgs e)
     {
+        // While it is disposed, the closing text box makes the grid paint once more, already without its scroll bars.
+        if (VerticalScrollBar == null) return;
         base.OnPaint(e);
         if (SortMark is var (column, down) && GetCellDisplayRectangle(column, -1, true) is { Width: > 0 } header)
         {
