@@ -64,7 +64,8 @@ public class SqlStore(string connectionString, string userName, string? contract
 
     async Task Need(string part, int level)
     {
-        if (Access.Level(await Rights(), part) < level) throw new StoreException(level == 2 ? $"شما اجازه ورود داده در «{part}» را ندارید." : $"شما به «{part}» دسترسی ندارید.");
+        var rights = await Rights();
+        if (part == Access.Daily && level == 1 ? !Access.ReadsDaily(rights) : Access.Level(rights, part) < level) throw new StoreException(level == 2 ? $"شما اجازه ورود داده در «{part}» را ندارید." : $"شما به «{part}» دسترسی ندارید.");
     }
 
     /// <summary>For the web service. SQL Server itself checks the password. True for the office, false for a contractor, null when it is wrong or the user belongs to neither role.</summary>
@@ -180,6 +181,7 @@ public class SqlStore(string connectionString, string userName, string? contract
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to) => Run(async () =>
     {
         await Need(Access.Daily, 1);
+        var people = $"FROM dbo.Tbl_Narrative n WHERE ReportDate BETWEEN @from AND @to AND UserData <> '' AND (@contractor IS NULL OR {Same("SubContractor")})";
         await using var db = await Open();
         await using var r = await Command(db, null, $"""
             SELECT ReportDate, ISNULL(MAX(ReportNo), ''), SUM(Present * Mine) FROM (
@@ -188,9 +190,30 @@ public class SqlStore(string connectionString, string userName, string? contract
                 UNION ALL SELECT ReportDate, NULL, ISNULL(LocalDay, 0) + ISNULL(LocalNight, 0) + ISNULL(NonLocalDay, 0) + ISNULL(NonLocalNight, 0), IIF(@contractor IS NULL OR {Same("o.Contractor")}, 1, 0)
                     FROM dbo.Tbl_ManPower t {OwnerJoin("Tbl_ManPower", "ID")}
                 UNION ALL SELECT ReportDate, NULL, 0, IIF(@contractor IS NULL OR {Same("o.Contractor")}, 1, 0) FROM dbo.Tbl_Machinary t {OwnerJoin("Tbl_Machinary", "ID")}) d
-            WHERE ReportDate BETWEEN @from AND @to GROUP BY ReportDate HAVING SUM(Mine) > 0
+            WHERE ReportDate BETWEEN @from AND @to GROUP BY ReportDate HAVING SUM(Mine) > 0;
+            -- The old program stores the name of a person, this one the login. A database prepared before this version does not let the office read the names yet.
+            IF HAS_PERMS_BY_NAME('dbo.Tbl_Users', 'OBJECT', 'SELECT', 'UserName', 'COLUMN') = 1
+                SELECT DISTINCT ReportDate, COALESCE((SELECT TOP 1 u.UserName FROM dbo.Tbl_Users u WHERE u.UserID COLLATE DATABASE_DEFAULT = n.UserData COLLATE DATABASE_DEFAULT), n.UserData COLLATE DATABASE_DEFAULT) {people}
+            ELSE SELECT DISTINCT ReportDate, UserData {people};
             """, ("from", from), ("to", to), ("contractor", _contractor)).ExecuteReaderAsync();
-        return await List(r, x => new DaySummary(x.GetFieldValue<DateOnly>(0), x.GetString(1).Trim(), x.GetInt32(2)));
+        var days = await List(r, x => new DaySummary(x.GetFieldValue<DateOnly>(0), x.GetString(1).Trim(), x.GetInt32(2)));
+        await r.NextResultAsync();
+        var names = (await List(r, x => (Day: x.GetFieldValue<DateOnly>(0), Name: x.GetString(1).Trim()))).ToLookup(x => x.Day, x => x.Name);
+        return days.ConvertAll(d => d with { People = string.Join("، ", names[d.ReportDate].Distinct().Order()) });
+    });
+
+    public Task<string> GetNumber(DateOnly date) => Run(async () =>
+    {
+        await Need(Access.Daily, 1);
+        await using var db = await Open();
+        // Far more than the few days that count, in case some have several numbers.
+        await using var r = await Command(db, null, """
+            SELECT TOP 100 ReportDate, ReportNo, COUNT(*) FROM (
+                SELECT ReportDate, ReportNo COLLATE DATABASE_DEFAULT ReportNo FROM dbo.Tbl_Narrative
+                UNION ALL SELECT ReportDate, ReportNo COLLATE DATABASE_DEFAULT FROM dbo.Tbl_WeatherDaily) n
+            WHERE ReportDate IS NOT NULL AND ReportNo LIKE '%[0-9]' GROUP BY ReportDate, ReportNo ORDER BY ABS(DATEDIFF(day, ReportDate, @date)), COUNT(*) DESC
+            """, ("date", date)).ExecuteReaderAsync();
+        return Rules.NumberFor(date, await List(r, x => (x.GetFieldValue<DateOnly>(0), x.GetString(1).Trim(), x.GetInt32(2))));
     });
 
     public Task<DailyReport> Get(DateOnly date) => Run(async () =>

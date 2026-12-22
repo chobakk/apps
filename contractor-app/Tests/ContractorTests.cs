@@ -33,7 +33,7 @@ public class ContractorTests : OldDatabase
     public async Task Each_contractor_reads_and_writes_only_the_own_part_of_a_day()
     {
         await Prepare();
-        var (office, alpha, beta) = (As(null), As(" Alpha "), As("Beta"));
+        var (office, alpha, beta) = (As(null), As(" Alpha "), new SqlStore(To(_new), "beta-user", "Beta"));
         var mine = await alpha.Save(Report("a", 3));
         Assert.Equal(("T-a", "Alpha", "Alpha"), (mine.ReportNo, mine.Narratives[0].SubContractor, mine.ManPower[0].SubContractor));
 
@@ -49,6 +49,7 @@ public class ContractorTests : OldDatabase
         var theirs = await beta.Save(second);
         Assert.Equal(("T-a", "", 5), (theirs.ReportNo, theirs.Weather.SiteStatus, Assert.Single(theirs.ManPower).LocalDay));
         Assert.Equal((3, 5, 8), (Assert.Single(await alpha.GetDays(Day, Day)).Present, Assert.Single(await beta.GetDays(Day, Day)).Present, Assert.Single(await office.GetDays(Day, Day)).Present));
+        Assert.Equal(("tester", "beta-user", "beta-user، tester"), (Assert.Single(await alpha.GetDays(Day, Day)).People, Assert.Single(await beta.GetDays(Day, Day)).People, Assert.Single(await office.GetDays(Day, Day)).People));
 
         // The other one's work is no conflict, and removing one's own rows leaves the others.
         mine.Narratives[0].Tag = "t";

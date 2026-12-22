@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ContractorApp.Core;
 
@@ -14,6 +15,9 @@ public record ExchangeFile(string Contractor, DateOnly From, DateOnly To, DateTi
     public Dictionary<string, List<Choice>> Choices { get; init; } = [];
     /// <summary>The names of the values in the rows, by register.</summary>
     public Dictionary<string, string[]> Columns { get; init; } = [];
+    /// <summary>Came from Excel: each row names its contractor itself, and a day that differs is replaced as a whole or not at all.</summary>
+    [JsonIgnore]
+    public bool WholeDays { get; init; }
 }
 
 /// <summary>A row without its owner, whom the file names. A value that points at another carried row is the key of that row.</summary>
@@ -24,7 +28,7 @@ public enum DayState { New, Same, Different, Invalid }
 public enum DayAction { Skip, Add, Replace, ReplaceOwn }
 
 /// <summary>One day of a file next to what the receiving store has. Current has version 0 when the store has no report.</summary>
-public class ImportDay(DailyReport incoming, DailyReport current, DayState state, List<string> problems)
+public class ImportDay(DailyReport incoming, DailyReport current, DayState state, List<string> problems, bool whole = false)
 {
     public DailyReport Incoming { get; } = incoming;
     public DailyReport Current { get; } = current;
@@ -35,7 +39,7 @@ public class ImportDay(DailyReport incoming, DailyReport current, DayState state
     public DayAction[] Allowed => State switch
     {
         DayState.New => [DayAction.Skip, DayAction.Add],
-        DayState.Different => [DayAction.Skip, DayAction.ReplaceOwn, DayAction.Replace],
+        DayState.Different => whole ? [DayAction.Skip, DayAction.Replace] : [DayAction.Skip, DayAction.ReplaceOwn, DayAction.Replace],
         _ => [DayAction.Skip],
     };
 }
@@ -144,7 +148,7 @@ public static class Exchange
     /// <summary>Checks the size first, so a huge file is never read into memory.</summary>
     public static ExchangeFile Open(string path) => new FileInfo(path).Length > MaxBytes ? throw TooBig() : Read(File.ReadAllBytes(path));
 
-    static StoreException TooBig() => new("این فایل بزرگ‌تر از ۵۰ مگابایت است و خوانده نمی‌شود.");
+    public static StoreException TooBig() => new("این فایل بزرگ‌تر از ۵۰ مگابایت است و خوانده نمی‌شود.");
 
     public static ExchangeFile Read(byte[] data)
     {
@@ -195,12 +199,16 @@ public static class Exchange
             var notes = !Own(store) && !here.Office && incoming.Comments is not { Client: "", Contractor: "", Hse: "" };
             if (notes) incoming.Comments = new();
             if (!Own(store) && !here.Office && current.ReportNo != "") (incoming.ReportNo, incoming.Weather) = (current.ReportNo, current.Weather);
+            if (incoming.ReportNo == "" && file.WholeDays) incoming.ReportNo = current.ReportNo != "" ? current.ReportNo : await store.GetNumber(incoming.ReportDate);
             var problems = Rules.Validate(incoming);
+            // The store would put the contractor's own name on them.
+            if (file.WholeDays && !here.Office && incoming.Narratives.Select(n => n.SubContractor).Concat(incoming.ManPower.Select(m => m.SubContractor)).Concat(incoming.Machinery.Select(m => m.SubContractor)).Any(n => n.Trim() != "" && !here.Contractors.Contains(n.Trim())))
+                problems.Add("این روز ردیف پیمانکار دیگری دارد و با نام کاربری شما وارد نمی‌شود.");
             var used = Clean(incoming);
-            // The same code can mean another job in another database.
-            foreach (var id in used.ManPower.Select(m => m.JobId).Distinct())
+            // The same code can mean another job in another database. An Excel file has names, already looked up in the lists here.
+            foreach (var id in file.WholeDays ? [] : used.ManPower.Select(m => m.JobId).Distinct())
                 Code("شغلی", id, file.Lookups.JobTitles.Find(j => j.Id == id)?.Name, here.JobTitles.Find(j => j.Id == id)?.Name, problems);
-            foreach (var id in used.Machinery.Select(m => m.MachinId).Distinct())
+            foreach (var id in file.WholeDays ? [] : used.Machinery.Select(m => m.MachinId).Distinct())
                 Code("ماشین‌آلات", id, file.Lookups.Machines.Find(m => m.Id == id)?.Name, here.Machines.Find(m => m.Id == id)?.Name, problems);
 
             var (mine, all) = (Rows(current, file.Contractor), Rows(current, null));
@@ -211,13 +219,13 @@ public static class Exchange
                 if (problems.Count > 0) return DayState.Invalid;
                 if (current.Version == 0) return DayState.New;
                 if (Content(current) is var stored && (stored == original || stored == Content(incoming))) return DayState.Same;
-                if (Own(store)) return DayState.Different;
+                if (Own(store) || file.WholeDays) return DayState.Different;
                 if (mine == Rows(incoming, null) && (sameHead || mine != all)) return DayState.Same;
                 // Several contractors write on one day: the first rows of one of them are an addition, not a change. Rows without a name could be the same work, so those need a person to look.
                 return unnamed == 0 && mine == Rows(new(), null) ? DayState.New : DayState.Different;
             }
             var state = State();
-            if (current.Version != 0 && state != DayState.Invalid && !Own(store))
+            if (current.Version != 0 && state != DayState.Invalid && !Own(store) && !file.WholeDays)
             {
                 var foreign = incoming.Narratives.Count(n => !Belongs(n.SubContractor, file.Contractor));
                 if (foreign > 0) problems.Add(Shamsi.Digits($"{foreign} ردیف پیمانکار دیگر فقط با «جایگزینی کل روز» وارد می‌شود."));
@@ -225,7 +233,7 @@ public static class Exchange
                 if (!sameHead) problems.Add("شماره گزارش، هوا یا یادداشت‌ها فرق دارد و فقط با «جایگزینی کل روز» عوض می‌شود.");
             }
             if (notes) problems.Add("یادداشت‌ها وارد نمی‌شود، چون آن‌ها را فقط دفتر می‌نویسد.");
-            days.Add(new(incoming, current, state, problems));
+            days.Add(new(incoming, current, state, problems, file.WholeDays));
         }
         return days;
     }

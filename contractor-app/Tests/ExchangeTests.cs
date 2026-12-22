@@ -37,6 +37,7 @@ public class ExchangeTests : IDisposable
         public Task<Lookups> GetLookups() => Task.FromResult(lists);
         public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to) => inner.GetDays(from, to);
         public Task<DailyReport> Get(DateOnly date) => inner.Get(date);
+        public Task<string> GetNumber(DateOnly date) => inner.GetNumber(date);
         public Task<DailyReport> Save(DailyReport report)
         {
             Saves++;

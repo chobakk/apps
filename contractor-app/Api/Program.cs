@@ -117,6 +117,8 @@ app.MapPost("/api/password", async (PasswordChange change, ClaimsPrincipal user)
 app.MapGet("/api/lookups", (IReportStore store) => store.GetLookups());
 app.MapGet("/api/reports", (DateOnly from, DateOnly to, IReportStore store) => store.GetDays(from, to));
 app.MapGet("/api/reports/{date}", (DateOnly date, IReportStore store) => store.Get(date));
+// As JSON: a bare string would go out as plain text.
+app.MapGet("/api/reports/{date}/number", async (DateOnly date, IReportStore store) => Results.Json(await store.GetNumber(date)));
 app.MapPut("/api/reports/{date}", async (DateOnly date, DailyReport report, IReportStore store) =>
 {
     if (report.ReportDate != date) return Results.BadRequest(new[] { "تاریخ گزارش با نشانی درخواست یکی نیست." });

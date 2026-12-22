@@ -23,6 +23,7 @@ class ApiClient(Uri address) : IReportStore, IAccount
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to) =>
         Send<List<DaySummary>>(() => _http.GetAsync($"/api/reports?from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}"));
     public Task<DailyReport> Get(DateOnly date) => Send<DailyReport>(() => _http.GetAsync($"/api/reports/{date:yyyy-MM-dd}"));
+    public Task<string> GetNumber(DateOnly date) => Send<string>(() => _http.GetAsync($"/api/reports/{date:yyyy-MM-dd}/number"));
     public Task<DailyReport> Save(DailyReport report) =>
         Send<DailyReport>(() => _http.PutAsJsonAsync($"/api/reports/{report.ReportDate:yyyy-MM-dd}", report, Rules.Json));
 

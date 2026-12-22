@@ -39,7 +39,7 @@ public class ExcelTests
     [Fact]
     public void File_is_right_to_left_with_numbers_as_numbers_and_no_formulas()
     {
-        using var zip = new ZipArchive(new MemoryStream(Excel.File("a/b [c]: a title that is far longer than Excel takes", [("کالا", 20), ("مقدار", 9)], [["=1+1 <&>\u0001", 12.5m]])));
+        using var zip = new ZipArchive(new MemoryStream(Excel.File([new("a/b [c]: a title that is far longer than Excel takes", [("کالا", 20), ("مقدار", 9)], [["=1+1 <&>\u0001", 12.5m]]), new("second", [("x", 9)], [])])));
         foreach (var part in zip.Entries) using (var xml = part.Open()) XDocument.Load(xml);
         using var sheet = zip.GetEntry("xl/worksheets/sheet1.xml")!.Open();
         var root = XDocument.Load(sheet).Root!;
@@ -48,6 +48,7 @@ public class ExcelTests
         Assert.Equal(["کالا", "مقدار", "=1+1 <&>"], root.Descendants(ns + "t").Select(t => t.Value));
         Assert.Equal("12.5", root.Descendants(ns + "v").Single().Value);
         Assert.Empty(root.Descendants(ns + "f"));
+        Assert.NotNull(zip.GetEntry("xl/worksheets/sheet2.xml"));
     }
 
     [Fact]

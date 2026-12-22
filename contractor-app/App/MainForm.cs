@@ -6,7 +6,7 @@ namespace ContractorApp.App;
 
 class MainForm : Form
 {
-    const string Daily = Access.Daily, Printouts = Access.Printouts;
+    const string Daily = Access.Daily, Archive = Access.Archive, Printouts = Access.Printouts;
     static readonly string[] Weathers = ["آفتابی", "ابری", "بارانی", "برفی", "باد شدید"];
     static readonly string[] Shifts = ["روز", "شب", "روز و شب", "توقف کار"];
 
@@ -17,6 +17,9 @@ class MainForm : Form
     DailyReport _report;
     List<DaySummary> _days = [];
     DateOnly _lastDay;
+    string _search = "";
+    /// <summary>The number on screen is this program's proposal, not yet saved by anybody.</summary>
+    bool _proposed;
     bool _still, _dirty, _busy, _refused;
     int _tab;
     History<DailyReport> _history = null!;
@@ -25,6 +28,7 @@ class MainForm : Form
     Label _message = null!, _range = null!;
     Drawing _state = null!, _figures = null!, _checks = null!;
     ProgressBar _progress = null!;
+    TextBox? _find;
     ActionButton _save = null!, _undo = null!, _newer = null!, _date = null!;
     TabButton[] _tabs = [];
     Field _number = null!;
@@ -74,7 +78,7 @@ class MainForm : Form
         ShowSide();
     }
 
-    IEnumerable<string> Modules => Registers.All.Where(r => _lookups.Office || r.Open).Select(r => r.Module).Distinct().Prepend(Daily).Append(Printouts).Where(m => Access.Level(_lookups.Rights, m) > 0);
+    IEnumerable<string> Modules => Registers.All.Where(r => _lookups.Office || r.Open).Select(r => r.Module).Distinct().Prepend(Archive).Prepend(Daily).Append(Printouts).Where(m => Access.Level(_lookups.Rights, m) > 0);
 
     /// <summary>False for a user who may only look at the daily report.</summary>
     bool Writes => Access.Level(_lookups.Rights, Daily) == 2;
@@ -98,6 +102,7 @@ class MainForm : Form
             case Keys.Control | Keys.P: PrintReport(); return true;
             case Keys.Control | Keys.Z: Undo(true); return true;
             case Keys.Control | Keys.Y: Undo(false); return true;
+            case Keys.Control | Keys.F: _find?.Focus(); return true;
             case Keys.F5: _ = Open(_report.ReportDate); return true;
             default: return false;
         }
@@ -141,6 +146,11 @@ class MainForm : Form
             if (_days.Count == 0) await LoadDays();
             var report = await _store.Get(date);
             FillLines(report);
+            _proposed = report.ReportNo == "" && Writes;
+            // Only a help: without it the number is typed.
+            if (_proposed)
+                try { report.ReportNo = await _store.GetNumber(date); }
+                catch (StoreException) { }
             (_report, _dirty, _history) = (report, false, new(Rules.Copy(report)));
             ShowReport();
         });
@@ -203,6 +213,7 @@ class MainForm : Form
         {
             var saved = await _store.Save(report);
             FillLines(saved);
+            _proposed = false;
             (_report, _dirty, _history) = (saved, false, new(Rules.Copy(saved)));
             ShowReport();
             // Kept local: a failed refresh of the list must not look like a failed save.
@@ -244,13 +255,15 @@ class MainForm : Form
             return;
         }
         (_module, _dirty) = (module, false);
+        // The archive may have brought in days.
+        if (module == Daily) _days = [];
         Redraw(_host, false);
         _still = true;
         var load = Task.CompletedTask;
         try
         {
             ShowPage();
-            load = module == Daily ? Open(_report.ReportDate) : _page?.Loaded ?? load;
+            load = module == Daily ? Open(_report.ReportDate) : _page?.Loaded ?? _host.Controls.OfType<ReportsPage>().FirstOrDefault()?.Loaded ?? load;
             await Briefly(load);
         }
         finally
@@ -265,17 +278,35 @@ class MainForm : Form
         if (module == Daily) await load;
     }
 
+    /// <summary>Shows the archive with what was typed on the daily report.</summary>
+    void Find(string text)
+    {
+        _search = text;
+        Switch(Archive);
+        _search = "";
+        ShowSide();
+    }
+
+    /// <summary>Opens a day from the archive.</summary>
+    void ShowDay(DateOnly day)
+    {
+        if (_busy) return;
+        _report = new() { ReportDate = day };
+        Switch(Daily);
+        ShowSide();
+    }
+
     /// <summary>The page and the side bar cover the window. While the old page stands still, the window's own colour would wipe it out.</summary>
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         if (!_still) base.OnPaintBackground(e);
     }
 
-    async Task Import()
+    async Task Import(string filter)
     {
         if (_busy || !MayDiscard()) return;
         _dirty = false;
-        if (!ExchangeFiles.Import(this, _store)) return;
+        if (!ExchangeFiles.Import(this, _store, _lookups, filter)) return;
         (_lookups, _days) = (new([], [], [], []), []);
         await Open(_report.ReportDate);
     }
@@ -283,7 +314,22 @@ class MainForm : Form
     void PrintReport()
     {
         _grid?.EndEdit();
-        try { PrintFile.Open(Core.Print.Report(_report, _lookups, PrintFile.Font())); }
+        try { PrintFile.Open(Core.Print.Report([_report], _lookups, PrintFile.Font())); }
+        catch (StoreException e) { ShowMessage(e.Message); }
+    }
+
+    async Task SavePdf()
+    {
+        if (_busy) return;
+        _grid?.EndEdit();
+        await Busy(() => PdfFile.Save(this, ReportsPage.DayName(_report), Core.Print.Report([_report], _lookups, PrintFile.Font())));
+        UpdateFigures();
+    }
+
+    void SaveExcel()
+    {
+        _grid?.EndEdit();
+        try { ExcelFile.Save(this, ReportsPage.DayName(_report), Reports.DayTabs([_report], _lookups)); }
         catch (StoreException e) { ShowMessage(e.Message); }
     }
 
@@ -356,7 +402,7 @@ class MainForm : Form
             ShowReport();
         }
         else if (_module == "") _host.Controls.Add(new Label { Text = "هنوز هیچ بخشی از برنامه برای شما باز نشده است. از مدیر برنامه بخواهید.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
-        else _host.Controls.Add(_module == Printouts ? new ReportsPage(_store, _lookups) : _page = new RegisterPage(_store, _module, _lookups));
+        else _host.Controls.Add(_module == Printouts ? new ReportsPage(_store, _lookups) : _module == Archive ? new ReportsPage(_store, _lookups, day => BeginInvoke(() => ShowDay(day)), _search) : _page = new RegisterPage(_store, _module, _lookups));
     }
 
     void ShowSide()
@@ -526,9 +572,10 @@ class MainForm : Form
         below.Controls.Add(new Label { Text = _report.ReportDate == _today ? "امروز" : Shamsi.Short(_report.ReportDate), ForeColor = Mute, Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft });
         (string, Action)[] links =
         [
-            ("رفتن به امروز", async () => await Open(_today)), ("چاپ", PrintReport),
+            ("رفتن به امروز", async () => await Open(_today)), ("چاپ", PrintReport), ("PDF", async () => await SavePdf()), ("خروجی اکسل", SaveExcel),
+            .. Writes ? new (string, Action)[] { ("ورود از اکسل", async () => await Import(ExchangeFiles.ExcelFilter)) } : [],
             .. Access.Files(_lookups.Rights, 1) ? new (string, Action)[] { ("خروجی فایل", Export) } : [],
-            .. Access.Files(_lookups.Rights, 2) ? new (string, Action)[] { ("ورود فایل", async () => await Import()) } : [],
+            .. Access.Files(_lookups.Rights, 2) ? new (string, Action)[] { ("ورود فایل", async () => await Import(ExchangeFiles.Filter)) } : [],
         ];
         foreach (var (text, click) in links)
         {
@@ -537,6 +584,18 @@ class MainForm : Form
             below.Controls.Add(button);
         }
         below.Controls.Add(_undo);
+        _find = null;
+        if (Access.Level(_lookups.Rights, Archive) > 0)
+        {
+            _find = new TextBox { BorderStyle = BorderStyle.None, MaxLength = 50, AccessibleName = "جستجو در همه گزارش‌ها", PlaceholderText = "جستجو در همه گزارش‌ها" };
+            _find.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                BeginInvoke(() => Find(_find.Text.Trim()));
+            };
+            below.Controls.Add(new Field(_find) { Dock = DockStyle.Left, Width = S(240) });
+        }
         header.Controls.AddRange([below, top]);
         return header;
 
@@ -651,7 +710,7 @@ class MainForm : Form
         Degrees("بیشینه دما", weather.TempMax, v => weather.TempMax = v);
         card.Controls.AddRange([fields, signs]);
         // Number and weather belong to the whole day; the first report sets them, later only the office does.
-        card.Enabled = Writes && (!Online || _report.Version == 0 || _report.ReportNo == "");
+        card.Enabled = Writes && (!Online || _report.Version == 0 || _proposed);
         return card;
     }
 

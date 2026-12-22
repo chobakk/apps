@@ -5,16 +5,18 @@ namespace ContractorApp.App;
 
 static class ExchangeFiles
 {
-    public const string Filter = "فایل گزارش (*.gozaresh)|*.gozaresh";
+    public const string Filter = "فایل گزارش (*.gozaresh)|*.gozaresh", ExcelFilter = "Excel (*.xlsx)|*.xlsx";
 
     /// <summary>Asks for a file and shows it. True when something was written to the store.</summary>
-    public static bool Import(IWin32Window owner, IReportStore store)
+    public static bool Import(IWin32Window owner, IReportStore store, Lookups lookups, string filter)
     {
-        using var open = new OpenFileDialog { Filter = Filter };
+        using var open = new OpenFileDialog { Filter = filter };
         if (open.ShowDialog(owner) != DialogResult.OK) return false;
         try
         {
-            using var form = new ImportForm(store, Exchange.Open(open.FileName));
+            var file = new FileInfo(open.FileName);
+            if (file.Length > Exchange.MaxBytes) throw Exchange.TooBig();
+            using var form = new ImportForm(store, file.Extension.Equals(".xlsx", StringComparison.OrdinalIgnoreCase) ? Reports.ReadDays(File.ReadAllBytes(file.FullName), file.LastWriteTimeUtc, lookups) : Exchange.Open(file.FullName));
             form.ShowDialog(owner);
             return form.Written;
         }
@@ -145,7 +147,7 @@ class ImportForm : Form
             Dock = DockStyle.Fill, ForeColor = Mute, TextAlign = ContentAlignment.MiddleLeft,
             Text = Shamsi.Digits($"بازه {Shamsi.Short(file.From)} تا {Shamsi.Short(file.To)}، ساخته‌شده در {Shamsi.Short(DateOnly.FromDateTime(created))} ساعت {created:HH:mm}"),
         });
-        top.Controls.Add(new Label { Text = file.Contractor, Font = Heading, Dock = DockStyle.Top, Height = S(32), TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, AutoEllipsis = true });
+        top.Controls.Add(new Label { Text = file.WholeDays ? "گزارش‌های روزانه از اکسل" : file.Contractor, Font = Heading, Dock = DockStyle.Top, Height = S(32), TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, AutoEllipsis = true });
         var bottom = Ruled(new Panel { Dock = DockStyle.Bottom, Height = S(54), Padding = new Padding(S(20), S(10), S(20), S(11)) }, DockStyle.Top);
         bottom.Controls.Add(_summary);
         bottom.Controls.Add(_close);
@@ -202,7 +204,7 @@ class ImportForm : Form
 
         all.Click += (_, _) =>
         {
-            foreach (var day in days.Where(d => d.State == DayState.Different)) day.Action = DayAction.ReplaceOwn;
+            foreach (var day in days.Where(d => d.State == DayState.Different)) day.Action = day.Allowed[1];
             foreach (var row in rows.Where(r => r.State == DayState.Different)) row.Action = DayAction.Replace;
             grids.ForEach(g => g.Invalidate());
             Count();

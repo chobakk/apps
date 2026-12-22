@@ -40,7 +40,7 @@ public class SqlStoreTests
         Assert.Equal("ادامه بتن‌ریزی پی F-1 ( 12.5 مترمکعب )", Sql($"SELECT FinalText FROM dbo.Tbl_Narrative WHERE ID = {saved.Narratives[0].Id}"));
         Assert.Equal("tester", Sql($"SELECT UserData FROM dbo.Tbl_Narrative WHERE ID = {saved.Narratives[0].Id}"));
         await Assert.ThrowsAsync<ConflictException>(() => _store.Save(report));
-        Assert.Equal(new DaySummary(Day, "T-1", 5), Assert.Single(await _store.GetDays(Day, Day)));
+        Assert.Equal(new DaySummary(Day, "T-1", 5) { People = "tester" }, Assert.Single(await _store.GetDays(Day, Day)));
 
         // A change made by the old program between opening and saving is noticed as well.
         Sql($"UPDATE dbo.Tbl_ManPower SET LocalDay = 9 WHERE ID = {saved.ManPower[0].Id}");
