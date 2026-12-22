@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text;
 using System.Threading.RateLimiting;
 using ContractorApp.Api;
 using ContractorApp.Core;
@@ -23,7 +24,7 @@ else
         return new SqlStore(database, user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "", user.IsInRole("office") ? null : user.FindFirstValue("contractor") ?? "");
     });
 }
-builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.RespectNullableAnnotations = Rules.Json.RespectNullableAnnotations);
+builder.Services.ConfigureHttpJsonOptions(o => (o.SerializerOptions.RespectNullableAnnotations, o.SerializerOptions.RespectRequiredConstructorParameters) = (true, true));
 builder.Services.AddAuthentication(BearerTokenDefaults.AuthenticationScheme).AddBearerToken(o => o.BearerTokenExpiration = TimeSpan.FromHours(12));
 builder.Services.AddAuthorization(o =>
 {
@@ -43,7 +44,9 @@ if (!builder.Environment.IsDevelopment()) builder.Services.AddHostedService(serv
 
 var app = builder.Build();
 // Wrong passwords for one account, from any number of addresses.
-var failures = PartitionedRateLimiter.Create<string, string>(user => RateLimitPartition.GetFixedWindowLimiter(user, _ => new() { PermitLimit = 10, Window = TimeSpan.FromMinutes(15) }), StringComparer.OrdinalIgnoreCase);
+var failures = PartitionedRateLimiter.Create<string, string>(user => RateLimitPartition.GetFixedWindowLimiter(user, _ => new() { PermitLimit = 10, Window = TimeSpan.FromMinutes(15) }));
+// SQL Server may take "sa", "SA " and "sá" for one name, so they count as one here.
+static string Account(string user) => string.Concat(user.Normalize(NormalizationForm.FormKD).Where(char.IsLetterOrDigit)).ToUpperInvariant();
 
 // SQL Server itself checks the password. True for the office, false for a contractor, null when it is wrong.
 async Task<bool?> Check(string user, string password)
@@ -51,7 +54,7 @@ async Task<bool?> Check(string user, string password)
     if (database == null) return user == "demo" && password == "demo" ? true : null;
     // Also keeps out the weaker passwords brought over from the old system; those work in the office only, not from the internet.
     Passwords.Check(user, password);
-    if (user.Trim() == "" || user.Equals("sa", StringComparison.OrdinalIgnoreCase)) return null;
+    if (user.Length is 0 or > 128 || Account(user) == "SA") return null;
     return await SqlStore.Login(AsUser(user, password), allowAdmin: false);
 }
 // Not pooled: a pooled connection would still open after the user was blocked.
@@ -71,20 +74,31 @@ app.UseRateLimiter();
 // Passwords and reports never travel in the clear, whatever the web server in front allows.
 app.Use((http, next) => http.Request.IsHttps || app.Environment.IsDevelopment() || http.Connection.RemoteIpAddress is { } from && System.Net.IPAddress.IsLoopback(from)
     ? next(http) : Results.BadRequest(new[] { "این سرویس فقط با https کار می‌کند." }).ExecuteAsync(http));
+// Someone who was blocked, or got another password, role or contractor, is out at once and not when the token ends.
+app.Use(async (http, next) =>
+{
+    if (database != null && http.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } user
+        && await SqlStore.AccessChanged(database, user, new DateTime(long.Parse(http.User.FindFirstValue("since") ?? "0"))))
+        http.Response.StatusCode = StatusCodes.Status401Unauthorized;
+    else await next(http);
+});
 
 app.MapPost("/api/login", async (Login login, HttpContext http) =>
 {
-    using (var left = failures.AttemptAcquire(login.UserId, 0))
+    // Taken before the password is checked, so a change made meanwhile still counts.
+    var (user, account, since) = (login.UserId.Trim(), Account(login.UserId), DateTime.UtcNow);
+    using (var left = failures.AttemptAcquire(account, 0))
         if (!left.IsAcquired) return Results.StatusCode(StatusCodes.Status429TooManyRequests);
-    if (await Check(login.UserId, login.Password) is not { } office)
+    if (await Check(user, login.Password) is not { } office)
     {
-        failures.AttemptAcquire(login.UserId).Dispose();
-        app.Logger.LogWarning("Failed login for {User} from {Address}", login.UserId, http.Connection.RemoteIpAddress);
+        failures.AttemptAcquire(account).Dispose();
+        // Letters and digits only, so a name cannot add lines to the log.
+        app.Logger.LogWarning("Failed login for {User} from {Address}", account.Length > 128 ? account[..128] : account, http.Connection.RemoteIpAddress);
         return Results.Unauthorized();
     }
-    var contractor = office ? null : await SqlStore.ContractorOf(database!, login.UserId);
+    var contractor = office ? null : await SqlStore.ContractorOf(database!, user);
     if (contractor == "") return Results.BadRequest(new[] { "نام کاربری شما به هیچ پیمانکاری وصل نیست. از دفتر بخواهید آن را تنظیم کند." });
-    var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, login.UserId), contractor == null ? new(ClaimTypes.Role, "office") : new("contractor", contractor)], BearerTokenDefaults.AuthenticationScheme);
+    var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, user), new("since", $"{since.Ticks}"), contractor == null ? new(ClaimTypes.Role, "office") : new("contractor", contractor)], BearerTokenDefaults.AuthenticationScheme);
     return Results.SignIn(new ClaimsPrincipal(identity));
 }).AllowAnonymous().RequireRateLimiting("login");
 

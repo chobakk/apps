@@ -130,7 +130,7 @@ class SetupForm : Form
         Place(new Label { Text = "کاربران سامانه", Font = Heading }, 24, 14, 672, 32);
         Place(Ruled(new Panel(), DockStyle.Top), 0, 340, 720, 1);
         Place(new Label { Text = "کاربر جدید یا رمز تازه", Font = Heading }, 24, 350, 672, 30);
-        foreach (var (caption, input, right, width) in new (string, Control, int, int)[] { ("نام کاربری", id, 24, 120), ("رمز عبور", password, 156, 144), ("نوع", kind, 312, 108), ("نام پیمانکار", contractor, 432, 124) })
+        foreach (var (caption, input, right, width) in new (string, Control, int, int)[] { ("نام کاربری", id, 24, 112), ("رمز عبور", password, 148, 128), ("نوع", kind, 288, 132), ("نام پیمانکار", contractor, 432, 124) })
         {
             Place(new Label { Text = caption, ForeColor = Mute }, right, 382, width, 22);
             Place(new Field(input), right, 406, width, 36);

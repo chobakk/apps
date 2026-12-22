@@ -49,6 +49,15 @@ public class SqlStore(string connectionString, string userName, string? contract
         return await Command(db, null, "SELECT Contractor FROM dbo.App_UserContractor WHERE UserID = @user", ("user", user)).ExecuteScalarAsync() as string ?? "";
     });
 
+    /// <summary>True when an administrator blocked or changed this login since the given moment (UTC). Needs an office connection.</summary>
+    public static Task<bool> AccessChanged(string connectionString, string user, DateTime since) => Run(async () =>
+    {
+        await using var db = new SqlConnection(connectionString);
+        await db.OpenAsync();
+        // The type AddWithValue picks for a date is too coarse, and starts in 1753.
+        return await Command(db, null, "SELECT 1 FROM dbo.App_AccessChange WHERE UserID = @user AND At >= CAST(@since AS datetime2)", ("user", user), ("since", since.ToString("O", CultureInfo.InvariantCulture))).ExecuteScalarAsync() != null;
+    });
+
     /// <summary>SQL that is true when the column holds the name in @contractor. Exact, so that two similar names never share rows.</summary>
     static string Same(string column) => $"LTRIM(RTRIM({column})) COLLATE Latin1_General_BIN2 = @contractor";
 
