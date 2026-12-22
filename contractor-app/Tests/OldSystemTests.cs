@@ -8,22 +8,22 @@ class SqlFactAttribute : FactAttribute
     public SqlFactAttribute() => Skip = Server == null ? "CONTRACTOR_TEST_SQL is not set." : null;
 }
 
-/// <summary>Each test makes its own small old database with made-up content, and removes everything it made.</summary>
-public class OldSystemTests : IAsyncLifetime
+/// <summary>Each test gets its own small old database with made-up content, and everything it made is removed.</summary>
+public abstract class OldDatabase : IAsyncLifetime
 {
-    const int NewId = 10_000_000;
-    readonly string _old = "imp_old_" + Guid.NewGuid().ToString("N")[..8], _new = "imp_new_" + Guid.NewGuid().ToString("N")[..8];
-    readonly string _user = "u" + Guid.NewGuid().ToString("N")[..8], _off = "x" + Guid.NewGuid().ToString("N")[..8], _taken = "t" + Guid.NewGuid().ToString("N")[..8];
+    protected const int NewId = 10_000_000;
+    protected readonly string _old = "imp_old_" + Guid.NewGuid().ToString("N")[..8], _new = "imp_new_" + Guid.NewGuid().ToString("N")[..8];
+    protected readonly string _user = "u" + Guid.NewGuid().ToString("N")[..8], _off = "x" + Guid.NewGuid().ToString("N")[..8], _taken = "t" + Guid.NewGuid().ToString("N")[..8];
     readonly List<string> _files = [];
 
-    static string To(string db, string? user = null, string password = "")
+    protected static string To(string db, string? user = null, string password = "")
     {
         var b = new SqlConnectionStringBuilder(SqlFactAttribute.Server) { InitialCatalog = db, Pooling = false };
         if (user != null) (b.IntegratedSecurity, b.UserID, b.Password) = (false, user, password);
         return b.ConnectionString;
     }
 
-    static async Task<object?> Sql(string db, string sql, string? user = null, string password = "")
+    protected static async Task<object?> Sql(string db, string sql, string? user = null, string password = "")
     {
         await using var c = new SqlConnection(To(db, user, password));
         await c.OpenAsync();
@@ -31,7 +31,7 @@ public class OldSystemTests : IAsyncLifetime
         return await command.ExecuteScalarAsync();
     }
 
-    async Task<string> Backup(string? db = null)
+    protected async Task<string> Backup(string? db = null)
     {
         var folder = (string)(await Sql("master", "SELECT CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS nvarchar(260))"))!;
         _files.Add($"{folder.TrimEnd('/', '\\')}/{_old}_{_files.Count}.bak");
@@ -39,7 +39,7 @@ public class OldSystemTests : IAsyncLifetime
         return _files[^1];
     }
 
-    async Task<ImportResult> Import(string? file = null)
+    protected async Task<ImportResult> Import(string? file = null)
     {
         await using var old = new OldSystem(To(_new));
         var preview = await old.Preview(file ?? await Backup());
@@ -49,7 +49,7 @@ public class OldSystemTests : IAsyncLifetime
         return result;
     }
 
-    static List<(string, int, int, int, int)> Counts(ImportResult r) =>
+    protected static List<(string, int, int, int, int)> Counts(ImportResult r) =>
         r.Tables.Select(t => (t.Title, t.Added, t.Updated, t.Deleted, t.ConflictIds.Count)).Where(t => t != (t.Title, 0, 0, 0, 0)).ToList();
 
     public async Task InitializeAsync()
@@ -57,15 +57,16 @@ public class OldSystemTests : IAsyncLifetime
         if (SqlFactAttribute.Server == null) return;
         await Sql("master", $"CREATE DATABASE {_old} COLLATE Persian_100_CI_AI");
         foreach (var r in Registers.All.Where(r => !r.ReadOnly))
-            await Sql(_old, $"CREATE TABLE {r.Name} ({r.Id} int IDENTITY PRIMARY KEY, {string.Join(", ", r.Columns.Select(c => $"{c.Name} {c.Kind switch
+            await Sql(_old, $"CREATE TABLE {r.Name} ({r.Id} int IDENTITY PRIMARY KEY, {string.Join(", ", r.Columns.Where(c => !c.Side).Select(c => $"{c.Name} {c.Kind switch
             {
                 Kind.Int => "int", Kind.Decimal => "decimal(9,2)", Kind.Date => "date", Kind.Bool => "bit", _ => $"nvarchar({c.Size})",
             }}"))}{(r.RowVersion ? ", RV rowversion" : "")})");
         await Sql(_old, $"""
-            CREATE TABLE Tbl_Narrative (ID int IDENTITY PRIMARY KEY, ReportNo nvarchar(20), ReportDate date, Activity nvarchar(50), Qty decimal(9,2), RV rowversion);
-            CREATE TABLE Tbl_ManPower (ID int IDENTITY PRIMARY KEY, ReportDate date, JobID int, LocalDay int);
-            CREATE TABLE Tbl_Machinary (ID int IDENTITY PRIMARY KEY, ReportDate date, MachinID int, DayQty int, RV rowversion);
-            CREATE TABLE Tbl_WeatherDaily (ID int IDENTITY PRIMARY KEY, ReportNo nvarchar(20), ReportDate date, SiteStatus nvarchar(20), RV rowversion);
+            CREATE TABLE Tbl_Narrative (ID int IDENTITY PRIMARY KEY, ReportNo nvarchar(20), ReportDate date, Caption nvarchar(50), Unit nvarchar(50), Activity nvarchar(50), Description nvarchar(500), Tag nvarchar(50), Eleman nvarchar(50),
+                Axis nvarchar(50), Uom nvarchar(50), Qty decimal(9,2), FinalText nvarchar(2000), UserData nvarchar(50), SubContractor nvarchar(50), RV rowversion);
+            CREATE TABLE Tbl_ManPower (ID int IDENTITY PRIMARY KEY, ReportDate date, JobID int, LocalDay int, LocalNight int, LocalRest int, NonLocalDay int, NonLocalNight int, NonLocalRest int);
+            CREATE TABLE Tbl_Machinary (ID int IDENTITY PRIMARY KEY, ReportDate date, MachinID int, DayQty int, NightQty int, IdleQty int, RepairQty int, RV rowversion);
+            CREATE TABLE Tbl_WeatherDaily (ID int IDENTITY PRIMARY KEY, ReportNo nvarchar(20), ReportDate date, SiteStatus nvarchar(20), WorkShift nvarchar(20), TempMin nvarchar(5), TempMax nvarchar(5), RV rowversion);
             CREATE TABLE Tbl_CommentPlanning (ID int IDENTITY PRIMARY KEY, ReportNo nvarchar(20), ConcernsFirst nvarchar(500), ConcernsSecond nvarchar(500), CommentHSE nvarchar(500));
             CREATE TABLE Tbl_Users (UserID nvarchar(10) NOT NULL, UserName nvarchar(50) NOT NULL, Pass nvarchar(50), Department nvarchar(50), Active bit, RV rowversion, PRIMARY KEY (UserID, UserName));
             INSERT Tbl_Narrative (ReportNo, ReportDate, Activity, Qty) VALUES ('R1', '2026-01-01', N'الف', 1), ('R1', '2026-01-01', N'ب', 2), ('R1', '2026-01-01', N'پ', 3), ('R1', '2026-01-01', NULL, NULL);
@@ -87,6 +88,10 @@ public class OldSystemTests : IAsyncLifetime
         foreach (var file in _files) await Sql("master", $"EXEC sys.xp_delete_files '{file}'");
     }
 
+}
+
+public class OldSystemTests : OldDatabase
+{
     [SqlFact]
     public async Task First_import_makes_a_prepared_database()
     {
@@ -119,20 +124,38 @@ public class OldSystemTests : IAsyncLifetime
             await Assert.ThrowsAsync<SqlException>(() => Sql(_new, forbidden, _user, password));
 
         await using var old = new OldSystem(To(_new));
-        await old.SaveUser(_user, "new'password", office: false);
+        await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(_user, "new'password", "C"));
+        await old.SaveUser(_user, "new'password", " c ");
+        Assert.Equal("c", await SqlStore.ContractorOf(To(_new), _user));
         await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT 1", _user, password));
-        await Sql(_new, "UPDATE App_Comments SET Hse = 'y'; INSERT Tbl_ManPower (JobID) SELECT ID FROM Tbl_Unit", _user, "new'password");
-        await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT * FROM Tbl_Contractor", _user, "new'password"));
-        await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "INSERT Tbl_Unit (UnitName) VALUES ('x')", _user, "new'password"));
+        // A contractor's login proves who it is and can read nothing itself.
+        Assert.False(await SqlStore.Login(To(_new, _user, "new'password"), false));
+        var tables = (string)(await Sql(_new, "SELECT STRING_AGG(name, ',') FROM sys.objects WHERE type IN ('U', 'V') AND schema_id = 1"))!;
+        foreach (var table in tables.Split(',')) await Assert.ThrowsAsync<SqlException>(() => Sql(_new, $"SELECT * FROM {table}", _user, "new'password"));
+        await old.SaveUser(_user, "new'password", null);
+        Assert.True(await SqlStore.Login(To(_new, _user, "new'password"), false));
+        Assert.Equal("", await SqlStore.ContractorOf(To(_new), _user));
 
-        await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(_taken, "password-1", true));
+        await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(_taken, "password-1", null));
         await Sql("master", "SELECT 1", _taken, "Another-login-1");
         foreach (var (id, pass) in new[] { ("", "password-1"), (new string('x', 21), "password-1"), ("someone", "short") })
-            await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(id, pass, true));
+            await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(id, pass, null));
 
         await Sql("master", $"DROP LOGIN {_off}");
-        await old.SaveUser(_off, "password-1", true);
+        await old.SaveUser(_off, "password-1", null);
         await Sql(_new, "SELECT * FROM Tbl_Contractor", _off, "password-1");
+    }
+
+    [SqlFact]
+    public async Task Database_of_an_earlier_version_is_brought_up_to_date()
+    {
+        await Import();
+        await Sql(_new, "DROP TABLE App_Owner; DROP TABLE App_UserContractor; GRANT SELECT, INSERT, UPDATE, DELETE ON Tbl_Narrative TO app_contractor; INSERT Tbl_Contractor (ConName) VALUES ('c')");
+        await using var old = new OldSystem(To(_new));
+        for (var i = 0; i < 2; i++) await old.SaveUser(_user, "password-1", "c");
+        await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT * FROM Tbl_Narrative", _user, "password-1"));
+        Assert.Equal(1, await Sql(_new, "SELECT COUNT(*) FROM App_UserContractor"));
+        await Import();
     }
 
     [SqlFact]
@@ -143,7 +166,7 @@ public class OldSystemTests : IAsyncLifetime
         await Sql(_new, "CREATE TABLE Mine (i int); INSERT Mine VALUES (7)");
         await using var old = new OldSystem(To(_new));
         await Assert.ThrowsAsync<StoreException>(() => old.Preview(file));
-        await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(_user, "password-1", true));
+        await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(_user, "password-1", null));
         Assert.Equal(1, await Sql(_new, "SELECT COUNT(*) FROM sys.tables"));
         Assert.Equal(7, await Sql(_new, "SELECT i FROM Mine"));
     }

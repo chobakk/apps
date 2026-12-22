@@ -82,6 +82,7 @@ public class OldSystem(string connectionString) : IAsyncDisposable
         await c.ChangeDatabaseAsync(_target);
         // An error leaves the transaction open, and closing the connection undoes it.
         await Exec(c, "BEGIN TRANSACTION");
+        await Upgrade(c);
         await RefuseOlder(c, result.BackupDate);
         if (!result.Creates)
         {
@@ -99,9 +100,10 @@ public class OldSystem(string connectionString) : IAsyncDisposable
         return result;
     });
 
-    /// <summary>Makes a login for the new database, or sets a new password and role for one this tool made.</summary>
-    public async Task SaveUser(string id, string password, bool office)
+    /// <summary>Makes a login for the new database, or sets a new password and role for one this tool made. Contractor is the name in Tbl_Contractor whose rows the person gets, null for the office.</summary>
+    public async Task SaveUser(string id, string password, string? contractor)
     {
+        var office = contractor == null;
         id = id.Trim();
         if (id.Length is 0 or > 20) throw new StoreException("نام کاربری باید بین ۱ تا ۲۰ نویسه باشد.");
         if (password.Length is < 8 or > 128) throw new StoreException("رمز عبور باید دست‌کم ۸ نویسه باشد.");
@@ -111,6 +113,9 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             if (!await TargetExists(c)) throw new StoreException($"پایگاه داده «{_target}» هنوز ساخته نشده است. ابتدا داده‌ها را از سامانه قبلی منتقل کنید.");
             await c.ChangeDatabaseAsync(_target);
             await Exec(c, "BEGIN TRANSACTION");
+            await Upgrade(c);
+            if (!office && await Scalar(c, "SELECT 1 FROM dbo.Tbl_Contractor WHERE LTRIM(RTRIM(ConName)) COLLATE Latin1_General_BIN2 = @name", ("@name", contractor!.Trim())) == null)
+                throw new StoreException("این نام در فهرست پیمانکاران نیست. آن را در «اطلاعات پایه» اضافه کنید یا درست همان‌طور که آنجاست بنویسید.");
             var (role, other) = office ? (Office, Contractor) : (Contractor, Office);
             switch (await Owner(c, id))
             {
@@ -125,6 +130,8 @@ public class OldSystem(string connectionString) : IAsyncDisposable
                         """);
                     break;
             }
+            await Exec(c, "DELETE dbo.App_UserContractor WHERE UserID = @id", ("@id", id));
+            if (!office) await Exec(c, "INSERT dbo.App_UserContractor (UserID, Contractor) VALUES (@id, @name)", ("@id", id), ("@name", contractor!.Trim()));
             await Exec(c, "COMMIT");
         }
         catch (SqlException e) { throw Failed(e); }
@@ -169,6 +176,22 @@ public class OldSystem(string connectionString) : IAsyncDisposable
         return set.Finished;
     }
 
+    /// <summary>
+    /// Who owns which row, and who works for whom; also brings a database made by an earlier version up to date.
+    /// Contractors' logins get no right on any table: they only prove the password, and the web service, which knows their contractor, reads for them.
+    /// </summary>
+    static Task Upgrade(SqlConnection c) => Exec(c, $"""
+        IF OBJECT_ID(N'dbo.App_Owner') IS NULL
+        BEGIN
+            CREATE TABLE dbo.App_Owner (TableName varchar(60) NOT NULL, RowId int NOT NULL, Contractor nvarchar(50) NULL, RowKey varchar(32) NULL, PRIMARY KEY (TableName, RowId));
+            CREATE UNIQUE INDEX App_Owner_Key ON dbo.App_Owner (TableName, RowKey) WHERE RowKey IS NOT NULL;
+            CREATE TABLE dbo.App_UserContractor (UserID nvarchar(128) NOT NULL PRIMARY KEY, Contractor nvarchar(50) NOT NULL);
+        END;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.App_Owner TO {Office};
+        GRANT SELECT ON dbo.App_UserContractor TO {Office};
+        {string.Join("\n", Daily.Keys.Append("App_Comments").Concat(Lookups).Select(table => $"REVOKE ALL ON dbo.{table} FROM {Contractor};"))}
+        """);
+
     /// <summary>Turns the restored copy into a new database, before it gets the target's name.</summary>
     async Task Prepare(SqlConnection c)
     {
@@ -203,8 +226,8 @@ public class OldSystem(string connectionString) : IAsyncDisposable
                 """, ("@table", t.Name));
 
         await Exec(c, $"CREATE ROLE {Office}; CREATE ROLE {Contractor}");
-        foreach (var table in Daily.Keys.Append("App_Comments")) await Exec(c, $"GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.{table} TO {Office}, {Contractor}");
-        foreach (var table in Lookups) await Exec(c, $"GRANT SELECT ON dbo.{table} TO {Office}, {Contractor}");
+        foreach (var table in Daily.Keys.Append("App_Comments")) await Exec(c, $"GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.{table} TO {Office}");
+        foreach (var table in Lookups) await Exec(c, $"GRANT SELECT ON dbo.{table} TO {Office}");
         foreach (var table in Editable) await Exec(c, $"GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.{table} TO {Office}");
 
         // AddUsers puts the people back without their passwords. Column statistics hold copies of them, and the last command wipes freed pages.

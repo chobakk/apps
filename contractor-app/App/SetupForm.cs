@@ -101,11 +101,13 @@ class SetupForm : Form
         var kind = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, AccessibleName = "نوع" };
         kind.Items.AddRange(["دفتر", "پیمانکار"]);
         kind.SelectedIndex = 1;
+        var contractor = new TextBox { BorderStyle = BorderStyle.None, MaxLength = 50, AccessibleName = "نام پیمانکار" };
+        kind.SelectedIndexChanged += (_, _) => contractor.Enabled = kind.SelectedIndex == 1;
         var save = new ActionButton("ذخیره کاربر", Look.Primary);
 
         Place(Ruled(new Panel(), DockStyle.Top), 0, 476, 720, 1);
         Place(new Label { Text = "کاربر جدید", Font = Heading }, 24, 488, 672, 32);
-        foreach (var (caption, input, right, width) in new (string, Control, int, int)[] { ("نام کاربری", id, 24, 176), ("رمز عبور (دست‌کم ۸ نویسه)", password, 216, 192), ("نوع", kind, 424, 128) })
+        foreach (var (caption, input, right, width) in new (string, Control, int, int)[] { ("نام کاربری", id, 24, 120), ("رمز عبور", password, 156, 144), ("نوع", kind, 312, 108), ("نام پیمانکار", contractor, 432, 124) })
         {
             Place(new Label { Text = caption, ForeColor = Mute }, right, 524, width, 22);
             Place(new Field(input), right, 548, width, 34);
@@ -115,7 +117,7 @@ class SetupForm : Form
 
         save.Click += async (_, _) => await Work(message, async () =>
         {
-            await _old.SaveUser(id.Text, password.Text, office: kind.SelectedIndex == 0);
+            await _old.SaveUser(id.Text, password.Text, kind.SelectedIndex == 0 ? null : contractor.Text);
             var saved = id.Text.Trim();
             id.Text = password.Text = "";
             return $"کاربر «{saved}» ذخیره شد.";

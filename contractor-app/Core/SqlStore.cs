@@ -6,10 +6,14 @@ using Microsoft.Data.SqlClient;
 
 namespace ContractorApp.Core;
 
-/// <summary>Reads and writes the SQL Server database. userName is stored with every activity line; office opens the registers.</summary>
-public class SqlStore(string connectionString, string userName, bool office) : IReportStore
+/// <summary>
+/// Reads and writes the SQL Server database. userName is stored with every activity line.
+/// With a contractor every query is limited to that contractor's rows, whatever the caller asks for; null is the office.
+/// </summary>
+public class SqlStore(string connectionString, string userName, string? contractor) : IReportStore
 {
-    public bool Office => office;
+    /// <summary>An empty name would otherwise match nothing or everything, depending on the query.</summary>
+    readonly string? _contractor = contractor?.Trim() is "" ? throw new StoreException("نام کاربری شما به هیچ پیمانکاری وصل نیست. از دفتر بخواهید آن را تنظیم کند.") : contractor?.Trim();
 
     /// <summary>An empty user signs in with the Windows account.</summary>
     public static string ConnectionString(string server, string database, string user, string password)
@@ -24,18 +28,46 @@ public class SqlStore(string connectionString, string userName, bool office) : I
         return builder.ConnectionString;
     }
 
-    /// <summary>SQL Server itself checks the password. Null when it is wrong or the user belongs to neither role.</summary>
-    public static Task<SqlStore?> Login(string connectionString, string user, bool allowAdmin) => Run(async () =>
+    /// <summary>SQL Server itself checks the password. True for the office, false for a contractor, null when it is wrong or the user belongs to neither role.</summary>
+    public static Task<bool?> Login(string connectionString, bool allowAdmin) => Run<bool?>(async () =>
     {
         await using var db = new SqlConnection(connectionString);
         try { await db.OpenAsync(); }
-        // 18456 wrong password or disabled, 4060 no access to this database.
-        catch (SqlException e) when (e.Number is 18456 or 18470 or 4060) { return null; }
+        // 18456 wrong password or disabled, 4060 no access to this database, 18486 to 18488 locked, expired or due for a change. All look the same from outside.
+        catch (SqlException e) when (e.Number is 18456 or 18470 or 18486 or 18487 or 18488 or 4060) { return null; }
         var role = (int)(await Command(db, null, """
             SELECT CASE WHEN IS_ROLEMEMBER('app_office') = 1 THEN 2 WHEN IS_ROLEMEMBER('app_contractor') = 1 THEN 1 WHEN IS_ROLEMEMBER('db_owner') = 1 THEN 3 ELSE 0 END
             """).ExecuteScalarAsync())!;
-        return role == 0 || role == 3 && !allowAdmin ? null : new SqlStore(connectionString, user == "" ? Environment.UserName : user, role > 1);
+        return role == 0 || role == 3 && !allowAdmin ? null : role > 1;
     });
+
+    /// <summary>The contractor a login works for, "" when none was set. Needs an office connection: contractors' own logins can read no table.</summary>
+    public static Task<string> ContractorOf(string connectionString, string user) => Run(async () =>
+    {
+        await using var db = new SqlConnection(connectionString);
+        await db.OpenAsync();
+        return await Command(db, null, "SELECT Contractor FROM dbo.App_UserContractor WHERE UserID = @user", ("user", user)).ExecuteScalarAsync() as string ?? "";
+    });
+
+    /// <summary>SQL that is true when the column holds the name in @contractor. Exact, so that two similar names never share rows.</summary>
+    static string Same(string column) => $"LTRIM(RTRIM({column})) COLLATE Latin1_General_BIN2 = @contractor";
+
+    /// <summary>SQL that is true for the rows of @contractor.</summary>
+    static string Mine(Register r, string t = "t") => r.Columns.FirstOrDefault(c => c.Name == r.Owner) switch
+    {
+        null => "1 = 0",
+        { Side: true } => $"EXISTS (SELECT 1 FROM dbo.App_Owner x WHERE x.TableName = '{r.Name}' AND x.RowId = {t}.[{r.Id}] AND {Same("x.Contractor")})",
+        { Ref: Registers.Contractors } c => $"{t}.[{c.Name}] IN (SELECT ConID FROM dbo.Tbl_Contractor WHERE {Same("ConName")})",
+        { Ref: { } parent } c => $"EXISTS (SELECT 1 FROM dbo.{parent} p WHERE p.[{Registers.Find(parent).Id}] = {t}.[{c.Name}] AND {Mine(Registers.Find(parent), "p")})",
+        var c => Same($"{t}.[{c.Name}]"),
+    };
+
+    static string OwnerJoin(string table, string id) => $"LEFT JOIN dbo.App_Owner o ON o.TableName = '{table}' AND o.RowId = t.[{id}]";
+
+    static async Task SetOwner(SqlConnection db, SqlTransaction tran, string table, int id, string owner, string key = "") => await Command(db, tran, """
+        UPDATE dbo.App_Owner SET Contractor = @owner WHERE TableName = @table AND RowId = @id;
+        IF @@ROWCOUNT = 0 AND (@owner IS NOT NULL OR @key IS NOT NULL) INSERT dbo.App_Owner (TableName, RowId, Contractor, RowKey) VALUES (@table, @id, @owner, @key);
+        """, ("table", table), ("id", id), ("owner", owner.Trim()), ("key", key)).ExecuteNonQueryAsync();
 
     // ---- daily report ----
 
@@ -47,6 +79,7 @@ public class SqlStore(string connectionString, string userName, bool office) : I
             SELECT ID, COALESCE(MachinFA, MachinEN, ''), ISNULL(Department, '') FROM dbo.Tbl_Machin ORDER BY SortNo, ID;
             SELECT UnitName FROM dbo.Tbl_Unit WHERE UnitName <> '' ORDER BY UnitName;
             SELECT UnitFa FROM dbo.Tbl_UOM WHERE UnitFa <> '' ORDER BY ID;
+            SELECT DISTINCT LTRIM(RTRIM(ConName)) FROM dbo.Tbl_Contractor WHERE ConName <> '' ORDER BY 1;
             """).ExecuteReaderAsync();
         var jobs = await List(r, x => new JobTitle(x.GetInt32(0), x.GetString(1).Trim(), x.GetString(2).Trim(), x.GetBoolean(3)));
         await r.NextResultAsync();
@@ -54,20 +87,23 @@ public class SqlStore(string connectionString, string userName, bool office) : I
         await r.NextResultAsync();
         var units = await List(r, x => x.GetString(0).Trim());
         await r.NextResultAsync();
-        return new Lookups(jobs, machines, units, await List(r, x => x.GetString(0).Trim())) { Office = office };
+        var uoms = await List(r, x => x.GetString(0).Trim());
+        await r.NextResultAsync();
+        return new Lookups(jobs, machines, units, uoms) { Office = _contractor == null, Contractors = _contractor == null ? await List(r, x => x.GetString(0)) : [_contractor] };
     });
 
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to) => Run(async () =>
     {
         await using var db = await Open();
-        await using var r = await Command(db, null, """
-            SELECT ReportDate, ISNULL(MAX(ReportNo), ''), SUM(Present) FROM (
-                SELECT ReportDate, ReportNo COLLATE DATABASE_DEFAULT ReportNo, 0 Present FROM dbo.Tbl_Narrative
-                UNION ALL SELECT ReportDate, ReportNo COLLATE DATABASE_DEFAULT, 0 FROM dbo.Tbl_WeatherDaily
-                UNION ALL SELECT ReportDate, NULL, ISNULL(LocalDay, 0) + ISNULL(LocalNight, 0) + ISNULL(NonLocalDay, 0) + ISNULL(NonLocalNight, 0) FROM dbo.Tbl_ManPower
-                UNION ALL SELECT ReportDate, NULL, 0 FROM dbo.Tbl_Machinary) d
-            WHERE ReportDate BETWEEN @from AND @to GROUP BY ReportDate
-            """, ("from", from), ("to", to)).ExecuteReaderAsync();
+        await using var r = await Command(db, null, $"""
+            SELECT ReportDate, ISNULL(MAX(ReportNo), ''), SUM(Present * Mine) FROM (
+                SELECT ReportDate, ReportNo COLLATE DATABASE_DEFAULT ReportNo, 0 Present, IIF(@contractor IS NULL OR {Same("SubContractor")}, 1, 0) Mine FROM dbo.Tbl_Narrative
+                UNION ALL SELECT ReportDate, ReportNo COLLATE DATABASE_DEFAULT, 0, IIF(@contractor IS NULL, 1, 0) FROM dbo.Tbl_WeatherDaily
+                UNION ALL SELECT ReportDate, NULL, ISNULL(LocalDay, 0) + ISNULL(LocalNight, 0) + ISNULL(NonLocalDay, 0) + ISNULL(NonLocalNight, 0), IIF(@contractor IS NULL OR {Same("o.Contractor")}, 1, 0)
+                    FROM dbo.Tbl_ManPower t {OwnerJoin("Tbl_ManPower", "ID")}
+                UNION ALL SELECT ReportDate, NULL, 0, IIF(@contractor IS NULL OR {Same("o.Contractor")}, 1, 0) FROM dbo.Tbl_Machinary t {OwnerJoin("Tbl_Machinary", "ID")}) d
+            WHERE ReportDate BETWEEN @from AND @to GROUP BY ReportDate HAVING SUM(Mine) > 0
+            """, ("from", from), ("to", to), ("contractor", _contractor)).ExecuteReaderAsync();
         return await List(r, x => new DaySummary(x.GetFieldValue<DateOnly>(0), x.GetString(1).Trim(), x.GetInt32(2)));
     });
 
@@ -77,29 +113,35 @@ public class SqlStore(string connectionString, string userName, bool office) : I
         return await Load(db, null, date);
     });
 
-    static async Task<DailyReport> Load(SqlConnection db, SqlTransaction? tran, DateOnly date)
+    async Task<DailyReport> Load(SqlConnection db, SqlTransaction? tran, DateOnly date)
     {
         var report = new DailyReport { ReportDate = date };
-        await using (var r = await Command(db, tran, """
-            SELECT ID, ReportNo, Caption, Unit, Activity, Description, Tag, Eleman, Axis, Uom, Qty, SubContractor, FinalText FROM dbo.Tbl_Narrative WHERE ReportDate = @date ORDER BY ID;
-            SELECT ID, JobID, LocalDay, LocalNight, LocalRest, NonLocalDay, NonLocalNight, NonLocalRest FROM dbo.Tbl_ManPower WHERE ReportDate = @date ORDER BY ID;
-            SELECT ID, MachinID, DayQty, NightQty, IdleQty, RepairQty FROM dbo.Tbl_Machinary WHERE ReportDate = @date ORDER BY ID;
+        await using (var r = await Command(db, tran, $"""
+            SELECT TOP 1 ReportNo FROM dbo.Tbl_Narrative WHERE ReportDate = @date AND ReportNo <> '' ORDER BY ID DESC;
+            SELECT ID, Caption, Unit, Activity, Description, Tag, Eleman, Axis, Uom, Qty, SubContractor, FinalText FROM dbo.Tbl_Narrative
+                WHERE ReportDate = @date AND (@contractor IS NULL OR {Same("SubContractor")}) ORDER BY ID;
+            SELECT ID, JobID, LocalDay, LocalNight, LocalRest, NonLocalDay, NonLocalNight, NonLocalRest, o.Contractor FROM dbo.Tbl_ManPower t {OwnerJoin("Tbl_ManPower", "ID")}
+                WHERE ReportDate = @date AND (@contractor IS NULL OR {Same("o.Contractor")}) ORDER BY ID;
+            SELECT ID, MachinID, DayQty, NightQty, IdleQty, RepairQty, o.Contractor FROM dbo.Tbl_Machinary t {OwnerJoin("Tbl_Machinary", "ID")}
+                WHERE ReportDate = @date AND (@contractor IS NULL OR {Same("o.Contractor")}) ORDER BY ID;
             SELECT TOP 1 ReportNo, SiteStatus, WorkShift, TempMin, TempMax FROM dbo.Tbl_WeatherDaily WHERE ReportDate = @date ORDER BY ID DESC;
-            """, ("date", date)).ExecuteReaderAsync())
+            """, ("date", date), ("contractor", _contractor)).ExecuteReaderAsync())
         {
+            // The number belongs to the whole day, so a contractor sees it even when only others have written.
+            report.ReportNo = (await List(r, x => Text(x, 0))).FirstOrDefault("");
+            await r.NextResultAsync();
             report.Narratives = await List(r, x =>
             {
-                if (Text(x, 1) != "") report.ReportNo = Text(x, 1);
-                var n = new Narrative { Id = x.GetInt32(0), Caption = Text(x, 2), Unit = Text(x, 3), Activity = Text(x, 4), Description = Text(x, 5), Tag = Text(x, 6), Eleman = Text(x, 7), Axis = Text(x, 8), Uom = Text(x, 9), Qty = x.IsDBNull(10) ? 0 : x.GetDecimal(10), SubContractor = Text(x, 11) };
+                var n = new Narrative { Id = x.GetInt32(0), Caption = Text(x, 1), Unit = Text(x, 2), Activity = Text(x, 3), Description = Text(x, 4), Tag = Text(x, 5), Eleman = Text(x, 6), Axis = Text(x, 7), Uom = Text(x, 8), Qty = x.IsDBNull(9) ? 0 : x.GetDecimal(9), SubContractor = Text(x, 10) };
                 // Some old rows were typed as one sentence only; without this they would look empty and be lost on the next edit.
-                if ((n.Activity + n.Description).Trim() == "" && Text(x, 12).Trim() is { Length: > 0 and <= 500 } sentence)
+                if ((n.Activity + n.Description).Trim() == "" && Text(x, 11).Trim() is { Length: > 0 and <= 500 } sentence)
                     n.Description = n.Caption != "" && sentence.StartsWith(n.Caption) ? sentence[n.Caption.Length..].Trim() : sentence;
                 return n;
             });
             await r.NextResultAsync();
-            report.ManPower = await List(r, x => new ManPower { Id = x.GetInt32(0), JobId = Int(x, 1), LocalDay = Int(x, 2), LocalNight = Int(x, 3), LocalRest = Int(x, 4), NonLocalDay = Int(x, 5), NonLocalNight = Int(x, 6), NonLocalRest = Int(x, 7) });
+            report.ManPower = await List(r, x => new ManPower { Id = x.GetInt32(0), JobId = Int(x, 1), LocalDay = Int(x, 2), LocalNight = Int(x, 3), LocalRest = Int(x, 4), NonLocalDay = Int(x, 5), NonLocalNight = Int(x, 6), NonLocalRest = Int(x, 7), SubContractor = Text(x, 8) });
             await r.NextResultAsync();
-            report.Machinery = await List(r, x => new Machinery { Id = x.GetInt32(0), MachinId = Int(x, 1), DayQty = Int(x, 2), NightQty = Int(x, 3), IdleQty = Int(x, 4), RepairQty = Int(x, 5) });
+            report.Machinery = await List(r, x => new Machinery { Id = x.GetInt32(0), MachinId = Int(x, 1), DayQty = Int(x, 2), NightQty = Int(x, 3), IdleQty = Int(x, 4), RepairQty = Int(x, 5), SubContractor = Text(x, 6) });
             await r.NextResultAsync();
             while (await r.ReadAsync())
             {
@@ -107,7 +149,8 @@ public class SqlStore(string connectionString, string userName, bool office) : I
                 report.Weather = new() { SiteStatus = Text(r, 1), WorkShift = Text(r, 2), TempMin = Degrees(Text(r, 3)), TempMax = Degrees(Text(r, 4)) };
             }
         }
-        if (report.ReportNo != "")
+        // The notes are about the whole site, so contractors do not get them.
+        if (report.ReportNo != "" && _contractor == null)
         {
             await using var r = await Command(db, tran, "SELECT TOP 1 Client, Contractor, Hse FROM dbo.App_Comments WHERE ReportNo = @no ORDER BY ID DESC", ("no", report.ReportNo)).ExecuteReaderAsync();
             while (await r.ReadAsync()) report.Comments = new() { Client = Text(r, 0), Contractor = Text(r, 1), Hse = Text(r, 2) };
@@ -132,6 +175,16 @@ public class SqlStore(string connectionString, string userName, bool office) : I
         var date = report.ReportDate;
         var old = await Load(db, tran, date);
         if (old.Version != report.Version) throw new ConflictException();
+        if (_contractor != null)
+        {
+            if (report.Comments is not { Client: "", Contractor: "", Hse: "" }) throw new StoreException("یادداشت‌های گزارش را فقط دفتر می‌نویسد.");
+            report = Rules.Copy(report);
+            report.Narratives.ForEach(n => n.SubContractor = _contractor);
+            report.ManPower.ForEach(m => m.SubContractor = _contractor);
+            report.Machinery.ForEach(m => m.SubContractor = _contractor);
+            // Shared by everyone on the day: the first report sets them, later only the office does.
+            if (old.ReportNo != "") (report.ReportNo, report.Weather) = (old.ReportNo, old.Weather);
+        }
 
         // The notes hang on the report number, so a number shared by two days would mix their notes.
         if (report.ReportNo != old.ReportNo)
@@ -151,9 +204,9 @@ public class SqlStore(string connectionString, string userName, bool office) : I
         await Lines("Tbl_ManPower", old.ManPower, report.ManPower, m => m.Id, m =>
         [
             ("JobID", m.JobId), ("LocalDay", m.LocalDay), ("LocalNight", m.LocalNight), ("LocalRest", m.LocalRest), ("NonLocalDay", m.NonLocalDay), ("NonLocalNight", m.NonLocalNight), ("NonLocalRest", m.NonLocalRest),
-        ]);
+        ], m => m.SubContractor);
         await Lines("Tbl_Machinary", old.Machinery, report.Machinery, m => m.Id, m =>
-            [("MachinID", m.MachinId), ("DayQty", m.DayQty), ("NightQty", m.NightQty), ("IdleQty", m.IdleQty), ("RepairQty", m.RepairQty)]);
+            [("MachinID", m.MachinId), ("DayQty", m.DayQty), ("NightQty", m.NightQty), ("IdleQty", m.IdleQty), ("RepairQty", m.RepairQty)], m => m.SubContractor);
 
         var w = report.Weather;
         (string, object?)[] weather = [("no", report.ReportNo), ("date", date), ("status", w.SiteStatus), ("shift", w.WorkShift), ("min", w.TempMin?.ToString(CultureInfo.InvariantCulture)), ("max", w.TempMax?.ToString(CultureInfo.InvariantCulture))];
@@ -162,27 +215,29 @@ public class SqlStore(string connectionString, string userName, bool office) : I
 
         var c = report.Comments;
         (string, object?)[] notes = [("old", old.ReportNo == "" ? report.ReportNo : old.ReportNo), ("no", report.ReportNo), ("client", c.Client), ("contractor", c.Contractor), ("hse", c.Hse)];
-        if (await Exec("UPDATE dbo.App_Comments SET ReportNo = @no, Client = @client, Contractor = @contractor, Hse = @hse WHERE ReportNo = @old", notes) == 0 && c.Client + c.Contractor + c.Hse != "")
+        if (_contractor == null && await Exec("UPDATE dbo.App_Comments SET ReportNo = @no, Client = @client, Contractor = @contractor, Hse = @hse WHERE ReportNo = @old", notes) == 0 && c.Client + c.Contractor + c.Hse != "")
             await Exec("INSERT dbo.App_Comments (ReportNo, Client, Contractor, Hse) VALUES (@no, @client, @contractor, @hse)", notes);
 
         var saved = await Load(db, tran, date);
         await tran.CommitAsync();
         return saved;
 
-        // Touches only the lines that changed, since the old program may still show the others.
-        async Task Lines<T>(string table, List<T> before, List<T> after, Func<T, int> id, Func<T, (string Name, object? Value)[]> values)
+        // Touches only the lines that changed, since the old program may still show the others. side gives the owner for tables that have no column for it.
+        async Task Lines<T>(string table, List<T> before, List<T> after, Func<T, int> id, Func<T, (string Name, object? Value)[]> values, Func<T, string>? side = null)
         {
             var stored = before.ToDictionary(id);
             var kept = after.Where(l => id(l) != 0).Select(id).ToHashSet();
             if (kept.Count != after.Count(l => id(l) != 0) || !kept.IsSubsetOf(stored.Keys)) throw new ConflictException();
-            foreach (var gone in stored.Keys.Except(kept)) await Exec($"DELETE dbo.{table} WHERE ID = @ID", ("ID", gone));
+            foreach (var gone in stored.Keys.Except(kept)) await Exec($"DELETE dbo.{table} WHERE ID = @ID; DELETE dbo.App_Owner WHERE TableName = '{table}' AND RowId = @ID", ("ID", gone));
             foreach (var line in after)
             {
-                var row = values(line);
-                if (id(line) == 0)
-                    await Exec($"INSERT dbo.{table} (ReportDate, {string.Join(", ", row.Select(v => v.Name))}) VALUES (@ReportDate, {string.Join(", ", row.Select(v => "@" + v.Name))})", [("ReportDate", date), .. row]);
-                else if (JsonSerializer.Serialize(line) != JsonSerializer.Serialize(stored[id(line)]))
-                    await Exec($"UPDATE dbo.{table} SET {string.Join(", ", row.Select(v => $"{v.Name} = @{v.Name}"))} WHERE ID = @ID", [("ID", id(line)), .. row]);
+                var (row, rowId) = (values(line), id(line));
+                if (rowId == 0)
+                    rowId = (int)(await Command(db, tran, $"INSERT dbo.{table} (ReportDate, {string.Join(", ", row.Select(v => v.Name))}) VALUES (@ReportDate, {string.Join(", ", row.Select(v => "@" + v.Name))}); SELECT CAST(SCOPE_IDENTITY() AS int)",
+                        [("ReportDate", date), .. row]).ExecuteScalarAsync())!;
+                else if (JsonSerializer.Serialize(line) == JsonSerializer.Serialize(stored[rowId])) continue;
+                else await Exec($"UPDATE dbo.{table} SET {string.Join(", ", row.Select(v => $"{v.Name} = @{v.Name}"))} WHERE ID = @ID", [("ID", rowId), .. row]);
+                if (side != null) await SetOwner(db, tran, table, rowId, side(line));
             }
         }
     });
@@ -193,29 +248,35 @@ public class SqlStore(string connectionString, string userName, bool office) : I
 
     // ---- registers ----
 
+    /// <summary>Contractors get only the registers that can hold rows of theirs.</summary>
+    Register Allowed(string table) => Registers.Find(table) is var r && (_contractor == null || r.Open) ? r : throw new StoreException("شما به این بخش دسترسی ندارید.");
+
     public Task<RowPage> GetRows(string table, string search, int skip) => Run(async () =>
     {
-        var register = Registers.Find(table);
+        var register = Allowed(table);
+        static string Column(Col c) => c.Side ? "o.[Contractor]" : $"t.[{c.Name}]";
         // The data uses Persian letters and Latin digits; keyboards differ.
         var term = Shamsi.Latin(search).Replace('ي', 'ی').Replace('ك', 'ک');
         var where = term == "" ? "1 = 1" : string.Join(" OR ", register.Columns.Where(c => c.Kind == Kind.Text || c.Ref != null).Select(c => c.Ref == null
-            ? $"t.[{c.Name}] LIKE @like ESCAPE '\\'"
+            ? $"{Column(c)} LIKE @like ESCAPE '\\'"
             : Registers.Find(c.Ref) is var to ? $"t.[{c.Name}] IN (SELECT t.[{to.Id}] FROM dbo.{to.Name} t WHERE {to.Label} LIKE @like ESCAPE '\\')" : ""));
-        (string, object?)[] values = [("like", "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_").Replace("[", "\\[") + "%"), ("skip", Math.Max(skip, 0)), ("take", Registers.PageSize)];
-        var from = $"FROM {register.Source ?? "dbo." + register.Name} t";
+        (string, object?)[] values = [("like", "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_").Replace("[", "\\[") + "%"), ("skip", Math.Max(skip, 0)), ("take", Registers.PageSize), ("contractor", _contractor)];
+        if (_contractor != null) where = $"({where}) AND {Mine(register)}";
+        var from = $"FROM {register.Source ?? "dbo." + register.Name} t {(register.Owner == null ? "" : OwnerJoin(register.Name, register.Id))}";
+        var id = $"t.[{register.Id}]";
 
         await using var db = await Open();
         await using var r = await Command(db, null, $"""
             SELECT COUNT(*) {from} WHERE {where};
-            SELECT t.[{register.Id}], {Version(register)}, {string.Join(", ", register.Columns.Select(c => $"t.[{c.Name}]"))} {from} WHERE {where}
-            ORDER BY t.[{register.Id}] DESC OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY;
+            SELECT {id}, {Version(register)}, {(register.Owner == null ? $"CAST({id} AS varchar(32))" : $"ISNULL(o.RowKey, CAST({id} AS varchar(32)))")}, {string.Join(", ", register.Columns.Select(Column))} {from} WHERE {where}
+            ORDER BY {id} DESC OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY;
             """, values).ExecuteReaderAsync();
         var total = (await List(r, x => x.GetInt32(0)))[0];
         await r.NextResultAsync();
         return new RowPage(await List(r, x => new Row
         {
-            Id = x.GetInt32(0), Version = Convert.ToHexString((byte[])x[1]),
-            Values = register.Columns.Select((_, i) => x.GetValue(i + 2) switch
+            Id = x.GetInt32(0), Version = Convert.ToHexString((byte[])x[1]), Key = x.GetString(2),
+            Values = register.Columns.Select((_, i) => x.GetValue(i + 3) switch
             {
                 DBNull => "",
                 bool b => b ? "1" : "0",
@@ -232,32 +293,61 @@ public class SqlStore(string connectionString, string userName, bool office) : I
     public Task<List<Choice>> GetChoices(string table) => Run(async () =>
     {
         var register = Registers.Find(table);
+        if (_contractor != null && register.Owner == null && !Registers.Shared.Contains(table)) register = Allowed(table);
         if (register.Label == null) return [];
+        var where = _contractor == null || register.Owner == null && table != Registers.Contractors ? "1 = 1" : table == Registers.Contractors ? Same("t.ConName") : Mine(register);
         await using var db = await Open();
-        await using var r = await Command(db, null, $"SELECT t.[{register.Id}], {register.Label} FROM dbo.{register.Name} t ORDER BY 2, 1").ExecuteReaderAsync();
+        await using var r = await Command(db, null, $"SELECT t.[{register.Id}], {register.Label} FROM dbo.{register.Name} t WHERE {where} ORDER BY 2, 1", ("contractor", _contractor)).ExecuteReaderAsync();
         return await List(r, x => new Choice(x.GetInt32(0), Text(x, 1).Trim()));
     });
 
     public Task SaveRows(string table, List<RowChange> changes) => Run(async () =>
     {
-        var register = Registers.Find(table);
+        var register = Allowed(table);
         var pointing = Registers.All.SelectMany(r => r.Columns.Where(c => c.Ref == table).Select(c => $"EXISTS (SELECT 1 FROM dbo.{r.Name} WHERE [{c.Name}] = @id)")).ToList();
         await using var db = await Open();
         await using var tran = (SqlTransaction)await db.BeginTransactionAsync();
+        var limited = _contractor == null ? "" : $" AND {Mine(register)}";
+        int? ownId = null;
+        if (_contractor != null && register.Columns[register.OwnerIndex].Ref == Registers.Contractors)
+            ownId = await Command(db, tran, $"SELECT MIN(ConID) FROM dbo.Tbl_Contractor WHERE {Same("ConName")}", ("contractor", _contractor)).ExecuteScalarAsync() as int?
+                ?? throw new StoreException("نام شما در فهرست پیمانکاران نیست. با دفتر تماس بگیرید.");
         foreach (var change in changes)
         {
-            var values = change.Values == null ? [] : register.Columns.Zip(change.Values, (col, text) =>
-                (col.Name, Value: Registers.TryParse(col, text.Trim(), out var value) ? value : throw new StoreException($"مقدار «{text}» برای «{col.Title}» پذیرفته نیست."))).ToArray();
-            (string, object?)[] all = [("id", change.Id), ("version", Convert.FromHexString(change.Version)), .. values.Select((v, i) => ($"p{i}", v.Value))];
+            if (change.Key != "" && !Guid.TryParseExact(change.Key, "N", out _)) throw new StoreException("شناسه ردیف درست نیست.");
+            var parsed = change.Values == null ? [] : register.Columns.Zip(change.Values, (col, text) =>
+                (Col: col, Value: Registers.TryParse(col, text.Trim(), out var value) ? value : throw new StoreException($"مقدار «{text}» برای «{col.Title}» پذیرفته نیست."))).ToArray();
+            if (_contractor != null && change.Values != null)
+            {
+                ref var owner = ref parsed[register.OwnerIndex];
+                if (owner.Col.Ref == null || ownId != null) owner.Value = ownId ?? (object)_contractor;
+            }
+            if (_contractor != null)
+                foreach (var (col, value) in parsed.Where(p => p.Value != null && p.Col.Ref != null && Registers.Find(p.Col.Ref).Owner != null))
+                    // What the office already put in the row may stay, also when it points at a row of somebody else.
+                    if (await Command(db, tran, $"""
+                        SELECT 1 WHERE EXISTS (SELECT 1 FROM dbo.{col.Ref} t WHERE t.[{Registers.Find(col.Ref!).Id}] = @value AND {Mine(Registers.Find(col.Ref!))})
+                            OR EXISTS (SELECT 1 FROM dbo.{register.Name} t WHERE t.[{register.Id}] = @id AND t.[{col.Name}] = @value{limited})
+                        """, ("value", value), ("id", change.Id), ("contractor", _contractor)).ExecuteScalarAsync() == null)
+                        throw new StoreException($"«{col.Title}» از ردیف‌های شما نیست.");
+            var values = parsed.Where(p => !p.Col.Side).Select(p => (p.Col.Name, p.Value)).ToArray();
+            (string, object?)[] all = [("id", change.Id), ("version", Convert.FromHexString(change.Version)), ("contractor", _contractor), .. values.Select((v, i) => ($"p{i}", v.Value))];
             if (change.Values == null && pointing.Count > 0 && await Command(db, tran, $"SELECT 1 WHERE {string.Join(" OR ", pointing)}", ("id", change.Id)).ExecuteScalarAsync() != null)
                 throw new StoreException("این ردیف در بخش دیگری استفاده شده است و حذف نمی‌شود.");
+            // The name is what ties rows and logins to a contractor.
+            if (table == Registers.Contractors && change.Id != 0 && await Command(db, tran, """
+                SELECT 1 FROM dbo.Tbl_Contractor t JOIN dbo.App_UserContractor u ON u.Contractor = LTRIM(RTRIM(t.ConName)) COLLATE DATABASE_DEFAULT WHERE t.ConID = @id AND (@name IS NULL OR @name <> t.ConName)
+                """, ("id", change.Id), ("name", change.Values?[0].Trim())).ExecuteScalarAsync() != null)
+                throw new StoreException("این پیمانکار نام کاربری دارد و نام آن عوض یا حذف نمی‌شود. اول کاربر را به پیمانکار دیگری وصل کنید.");
             var sql = change switch
             {
-                { Values: null } => $"DELETE t FROM dbo.{register.Name} t WHERE t.[{register.Id}] = @id AND {Version(register)} = @version",
-                { Id: 0 } => $"INSERT dbo.{register.Name} ({string.Join(", ", values.Select(v => $"[{v.Name}]"))}) VALUES ({string.Join(", ", values.Select((_, i) => $"@p{i}"))})",
-                _ => $"UPDATE t SET {string.Join(", ", values.Select((v, i) => $"[{v.Name}] = @p{i}"))} FROM dbo.{register.Name} t WHERE t.[{register.Id}] = @id AND {Version(register)} = @version",
+                { Values: null } => $"DELETE t FROM dbo.{register.Name} t WHERE t.[{register.Id}] = @id AND {Version(register)} = @version{limited}; IF @@ROWCOUNT = 1 BEGIN DELETE dbo.App_Owner WHERE TableName = '{register.Name}' AND RowId = @id; SELECT @id END",
+                { Id: 0 } => $"INSERT dbo.{register.Name} ({string.Join(", ", values.Select(v => $"[{v.Name}]"))}) VALUES ({string.Join(", ", values.Select((_, i) => $"@p{i}"))}); SELECT CAST(SCOPE_IDENTITY() AS int)",
+                _ => $"UPDATE t SET {string.Join(", ", values.Select((v, i) => $"[{v.Name}] = @p{i}"))} FROM dbo.{register.Name} t WHERE t.[{register.Id}] = @id AND {Version(register)} = @version{limited}; IF @@ROWCOUNT = 1 SELECT @id",
             };
-            if (await Command(db, tran, sql, all).ExecuteNonQueryAsync() == 0) throw new ConflictException();
+            if (await Command(db, tran, sql, all).ExecuteScalarAsync() is not int id) throw new ConflictException();
+            if (change.Values != null && register.Owner != null)
+                await SetOwner(db, tran, register.Name, id, parsed.FirstOrDefault(p => p.Col.Side).Value as string ?? "", change.Id == 0 ? change.Key : "");
         }
         await tran.CommitAsync();
         return true;
@@ -294,6 +384,8 @@ public class SqlStore(string connectionString, string userName, bool office) : I
     {
         // Off the window's thread, since opening a connection blocks at first.
         try { return await Task.Run(work); }
+        // Two people brought in the same row at the same time.
+        catch (SqlException e) when (e.Number is 2601 or 2627) { throw new ConflictException(); }
         catch (SqlException e)
         {
             throw new StoreException(e.Number switch
