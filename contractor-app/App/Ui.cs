@@ -108,8 +108,10 @@ static class Ui
     /// <summary>Off keeps the old picture on the screen while the controls inside are replaced; on paints the new ones in one go.</summary>
     public static void Redraw(Control area, bool on)
     {
-        const int SetRedraw = 0x0B, InvalidateEraseAllChildrenNow = 0x185;
+        const int SetRedraw = 0x0B, InvalidateEraseAllChildrenNow = 0x185, AllChildrenNow = 0x180;
         if (area.IsDisposed || !area.IsHandleCreated) return;
+        // A repaint still waiting, as after a return from another window, would clear the area while it stands still.
+        if (!on && area.FindForm() is { IsHandleCreated: true } form) RedrawWindow(form.Handle, 0, 0, AllChildrenNow);
         SendMessage(area.Handle, SetRedraw, on ? 1 : 0, 0);
         if (on) RedrawWindow(area.Handle, 0, 0, InvalidateEraseAllChildrenNow);
     }

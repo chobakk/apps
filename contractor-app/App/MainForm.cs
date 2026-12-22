@@ -17,7 +17,7 @@ class MainForm : Form
     DailyReport _report;
     List<DaySummary> _days = [];
     DateOnly _lastDay;
-    bool _dirty, _busy, _refused;
+    bool _still, _dirty, _busy, _refused;
     int _tab;
     History<DailyReport> _history = null!;
 
@@ -245,6 +245,7 @@ class MainForm : Form
         }
         (_module, _dirty) = (module, false);
         Redraw(_host, false);
+        _still = true;
         var load = Task.CompletedTask;
         try
         {
@@ -255,9 +256,19 @@ class MainForm : Form
         finally
         {
             // After another click the newer switch does this.
-            if (module == _module) Redraw(_host, true);
+            if (module == _module)
+            {
+                _still = false;
+                Redraw(_host, true);
+            }
         }
         if (module == Daily) await load;
+    }
+
+    /// <summary>The page and the side bar cover the window. While the old page stands still, the window's own colour would wipe it out.</summary>
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (!_still) base.OnPaintBackground(e);
     }
 
     async Task Import()
