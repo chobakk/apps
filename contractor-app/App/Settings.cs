@@ -13,6 +13,7 @@ class Settings
     public static readonly string LocalData = Path.Combine(Folder, "reports.json");
     public static readonly Settings Current = Load();
 
+    public bool Dark { get; set; }
     public int Mode { get; set; }
     public string Address { get; set; } = "https://";
     public string Server { get; set; } = "";

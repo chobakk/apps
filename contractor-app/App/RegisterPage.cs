@@ -294,7 +294,7 @@ partial class RegisterPage : Panel
 
     void UpdateState()
     {
-        _state.Text = _dirty ? "تغییرات ذخیره نشده" : "";
+        _state.Text = _dirty ? "ذخیره نشده" : "";
         foreach (var button in new[] { _add, _remove, _undo, _save }) button.Visible = !_register.ReadOnly;
         _save.Enabled = _undo.Enabled = _dirty;
         _add.Enabled = _print.Enabled = !_loading;

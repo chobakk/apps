@@ -199,6 +199,7 @@ class SetupForm : Form
         (_busy, _body.Enabled, _progress.Visible) = (true, false, true);
         await _old.DisposeAsync();
         _clean = true;
-        Close();
+        // When the clean-up ends at once this still runs inside the first close, where a second one is ignored.
+        BeginInvoke(Close);
     }
 }

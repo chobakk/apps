@@ -32,6 +32,7 @@ static class Ui
     public static void SetTheme(bool dark)
     {
         Dark = dark;
+        Application.SetColorMode(dark ? SystemColorMode.Dark : SystemColorMode.Classic);
         Color C(int light, int night) => Color.FromArgb(unchecked((int)0xFF000000) | (dark ? night : light));
         Chrome = C(0xF4F2ED, 0x0F151E); Page = C(0xFFFFFF, 0x1A2432); Head = C(0xFAF8F4, 0x1F2A3A); Hover = C(0xF4F2ED, 0x2A384B);
         Line = C(0xE2DED5, 0x324055); Edge = C(0xA59F92, 0x6B7B90); Ink = C(0x1B2330, 0xECE9E2); Mute = C(0x5B6472, 0xA3AEBC);
