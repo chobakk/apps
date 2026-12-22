@@ -1,0 +1,442 @@
+using System.Data;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Microsoft.Data.SqlClient;
+
+namespace ContractorApp.Core;
+
+public record TableCount(string Title, int Added, int Updated, int Deleted, List<int> ConflictIds);
+
+/// <summary>What an import will do, or has done. Notes are messages for the administrator, such as logins that were not made.</summary>
+public record ImportResult(bool Creates, DateTime BackupDate, List<TableCount> Tables, List<string> Notes);
+
+/// <summary>
+/// Brings the new database, named in the connection string, up to date from a backup of the old one. For SQL Server administrators only.
+/// The backup is restored once, beside the target, by Preview; Apply uses that copy and drops it. Dispose drops a copy that was never applied.
+/// </summary>
+public class OldSystem(string connectionString) : IAsyncDisposable
+{
+    // Rows made in the new app get ids from here on, so they never collide with ids of the old system.
+    const int FirstNewId = 10_000_000;
+    const string Office = "app_office", Contractor = "app_contractor";
+
+    static readonly Dictionary<string, string> Daily = new()
+    {
+        ["Tbl_Narrative"] = "شرح فعالیت‌ها", ["Tbl_ManPower"] = "نیروی انسانی", ["Tbl_Machinary"] = "کارکرد ماشین‌آلات", ["Tbl_WeatherDaily"] = "وضعیت هوا",
+    };
+    static readonly string[] Lookups = ["Tbl_JobTitle", "Tbl_Machin", "Tbl_Unit", "Tbl_UOM"];
+    static readonly string[] Editable = [.. Registers.All.Where(r => !r.ReadOnly).SelectMany(r => r.Columns.Select(c => c.Ref).OfType<string>().Prepend(r.Name)).Distinct()];
+    // Persian stays readable in the log table.
+    static readonly JsonSerializerOptions LogJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    readonly string _target = new SqlConnectionStringBuilder(connectionString).InitialCatalog;
+    string? _temp;
+    string _file = "";
+    ImportResult _preview = null!;
+
+    record Table(string Name, string Id, List<string> Columns);
+    record User(string Id, string Name, string? Password, string? Department, bool? Active);
+
+    public Task<ImportResult> Preview(string backupPath) => Run(async c =>
+    {
+        if (await Drop() is { } left) throw new StoreException(left);
+        var creates = !await TargetExists(c);
+        var date = await Restore(c, backupPath);
+        await c.ChangeDatabaseAsync(_temp!);
+        if (await Scalar(c, "SELECT OBJECT_ID(N'dbo.App_ImportLog')") != null)
+            throw new StoreException("این فایل پشتیبانِ سامانه جدید است، نه سامانه قبلی.");
+        var missing = Daily.Keys.Concat(Lookups).Concat(Editable).Append("Tbl_CommentPlanning").Append("Tbl_Users").Distinct()
+            .Except(await Query(c, "SELECT name FROM sys.tables WHERE schema_id = 1", r => r.GetString(0)), StringComparer.OrdinalIgnoreCase).ToList();
+        if (missing.Count > 0) throw new StoreException($"این فایل پشتیبانِ سامانه قبلی نیست. جدول‌هایی که در آن نیست: {string.Join("، ", missing)}");
+
+        var counts = new List<TableCount>();
+        if (creates)
+            foreach (var t in await Tables(c, _temp!))
+                counts.Add(new(Title(t.Name), (int)(await Scalar(c, $"SELECT COUNT(*) FROM dbo.{Name(t.Name)}"))!, 0, 0, []));
+        else
+        {
+            await c.ChangeDatabaseAsync(_target);
+            await RefuseOlder(c, date);
+            counts = await Compare(c, await SharedTables(c));
+        }
+        return _preview = new(creates, date, counts, []);
+    });
+
+    public Task<ImportResult> Apply() => Run(async c =>
+    {
+        if (_temp == null) throw new InvalidOperationException("Preview first.");
+        var result = _preview;
+        var users = await Query(c, $"SELECT UserID, UserName, Pass, Department, Active FROM {Name(_temp)}.dbo.Tbl_Users", r =>
+            new User(r.GetString(0), r.GetString(1), r[2] as string, r[3] as string, r[4] as bool?));
+
+        if (result.Creates)
+        {
+            await Prepare(c);
+            await c.ChangeDatabaseAsync("master");
+            // Fails when a database of that name has appeared meanwhile, so an existing one is never overwritten.
+            await Exec(c, $"ALTER DATABASE {Name(_temp)} MODIFY NAME = {Name(_target)}");
+            _temp = null;
+        }
+        else await TargetExists(c);
+
+        await c.ChangeDatabaseAsync(_target);
+        // An error leaves the transaction open, and closing the connection undoes it.
+        await Exec(c, "BEGIN TRANSACTION");
+        await RefuseOlder(c, result.BackupDate);
+        if (!result.Creates)
+        {
+            var tables = await SharedTables(c);
+            foreach (var t in tables) await Scalar(c, $"SELECT TOP (1) 1 FROM dbo.{Name(t.Name)} WITH (TABLOCKX, HOLDLOCK)");
+            result = result with { Tables = await Compare(c, tables) };
+            foreach (var t in tables) await Merge(c, t);
+        }
+        result = result with { Notes = await AddUsers(c, users) };
+        await Exec(c, "INSERT dbo.App_ImportLog (ByUser, FileName, BackupDate, Summary) VALUES (ORIGINAL_LOGIN(), @file, @date, @summary)",
+            ("@file", _file), ("@date", result.BackupDate), ("@summary", JsonSerializer.Serialize(result, LogJson)));
+        await Exec(c, "COMMIT");
+
+        if (await Drop() is { } left) result.Notes.Add(left);
+        return result;
+    });
+
+    /// <summary>Makes a login for the new database, or sets a new password and role for one this tool made.</summary>
+    public async Task SaveUser(string id, string password, bool office)
+    {
+        id = id.Trim();
+        if (id.Length is 0 or > 20) throw new StoreException("نام کاربری باید بین ۱ تا ۲۰ نویسه باشد.");
+        if (password.Length is < 8 or > 128) throw new StoreException("رمز عبور باید دست‌کم ۸ نویسه باشد.");
+        try
+        {
+            await using var c = await Open();
+            if (!await TargetExists(c)) throw new StoreException($"پایگاه داده «{_target}» هنوز ساخته نشده است. ابتدا داده‌ها را از سامانه قبلی منتقل کنید.");
+            await c.ChangeDatabaseAsync(_target);
+            await Exec(c, "BEGIN TRANSACTION");
+            var (role, other) = office ? (Office, Contractor) : (Contractor, Office);
+            switch (await Owner(c, id))
+            {
+                case Account.Foreign: throw new StoreException($"نام کاربری «{id}» از قبل روی سرور هست و متعلق به این سامانه نیست. نام دیگری انتخاب کنید.");
+                case Account.Missing: await CreateLogin(c, id, password, role); break;
+                default:
+                    await Exec(c, $"""
+                        ALTER LOGIN {Name(id)} WITH PASSWORD = {Text(password)};
+                        ALTER LOGIN {Name(id)} ENABLE;
+                        ALTER ROLE {role} ADD MEMBER {Name(id)};
+                        IF IS_ROLEMEMBER('{other}', {Text(id)}) = 1 ALTER ROLE {other} DROP MEMBER {Name(id)};
+                        """);
+                    break;
+            }
+            await Exec(c, "COMMIT");
+        }
+        catch (SqlException e) { throw Failed(e); }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Drop();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Restores under a new name beside the target. REPLACE is never used, so no existing database can be overwritten.</summary>
+    async Task<DateTime> Restore(SqlConnection c, string path)
+    {
+        List<(byte Type, short Position, DateTime Finished)> sets;
+        try
+        {
+            sets = await Query(c, "RESTORE HEADERONLY FROM DISK = @path", r =>
+                ((byte)r["BackupType"], (short)r["Position"], r["BackupFinishDate"] as DateTime? ?? default), ("@path", path));
+        }
+        catch (SqlException e) when (e.Errors.Cast<SqlError>().Any(x => x.Number == 3201))
+        {
+            var folder = await Scalar(c, "SELECT CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS nvarchar(260))") as string;
+            throw new StoreException("سرویس SQL Server نمی‌تواند این فایل را بخواند. فایل را روی همان رایانه‌ای که SQL Server دارد در این پوشه کپی کنید و دوباره انتخاب کنید: "
+                + (folder ?? "پوشه پیش‌فرض پشتیبان SQL Server"), e);
+        }
+        catch (SqlException e) { throw new StoreException($"این فایل، پشتیبان سالم SQL Server نیست. {e.Message}", e); }
+        if (sets is not [{ Type: 1 } set]) throw new StoreException("فایل باید فقط یک پشتیبان کامل (Full) از پایگاه داده داشته باشد. پشتیبان را در یک فایل تازه بگیرید.");
+
+        var files = await Query(c, "RESTORE FILELISTONLY FROM DISK = @path", r => ((string)r["LogicalName"], (string)r["Type"]), ("@path", path));
+        var folders = (await Query(c, "SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(260)), CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS nvarchar(260))",
+            r => (Data: r.GetString(0), Log: r.GetString(1)))).Single();
+        var unique = Guid.NewGuid().ToString("N")[..12];
+        var moves = files.Select((f, i) =>
+        {
+            var folder = f.Item2 == "L" ? folders.Log : folders.Data;
+            var separator = folder.Contains('\\') ? "\\" : "/";
+            return $"MOVE {Text(f.Item1)} TO {Text($"{folder.TrimEnd('\\', '/')}{separator}{_target}_{unique}_{i}{(f.Item2 == "L" ? ".ldf" : ".mdf")}")}";
+        });
+        (_temp, _file) = ($"{_target}_import_{unique}", path);
+        await Exec(c, $"RESTORE DATABASE {Name(_temp)} FROM DISK = @path WITH {string.Join(", ", moves)}", ("@path", path));
+        return set.Finished;
+    }
+
+    /// <summary>Turns the restored copy into a new database, before it gets the target's name.</summary>
+    async Task Prepare(SqlConnection c)
+    {
+        await c.ChangeDatabaseAsync(_temp!);
+        var concerns = await Query(c, "SELECT TOP (2) name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.Tbl_CommentPlanning') AND name LIKE N'Concerns%' ORDER BY column_id", r => r.GetString(0));
+        if (concerns.Count < 2) throw new StoreException("ستون‌های یادداشت کارفرما و پیمانکار در پشتیبان پیدا نشد.");
+
+        // The owner recorded in the backup may be the old shared login, which must not get in as dbo.
+        await Exec(c, $"DECLARE @sql nvarchar(400) = N'ALTER AUTHORIZATION ON DATABASE::{Name(_temp!).Replace("'", "''")} TO ' + QUOTENAME(SUSER_SNAME(0x01)); EXEC (@sql)");
+        foreach (var user in await Query(c, "SELECT name FROM sys.database_principals WHERE type IN ('S', 'U', 'G', 'E', 'X', 'C', 'K') AND principal_id > 4", r => r.GetString(0)))
+            try
+            {
+                foreach (var schema in await Query(c, "SELECT name FROM sys.schemas WHERE principal_id = USER_ID(@user)", r => r.GetString(0), ("@user", user)))
+                    await Exec(c, $"ALTER AUTHORIZATION ON SCHEMA::{Name(schema)} TO dbo");
+                await Exec(c, $"DROP USER {Name(user)}");
+            }
+            catch (SqlException e) { _preview.Notes.Add($"کاربر قدیمی «{user}» از پایگاه داده جدید حذف نشد و باید دستی حذف شود. {e.Message}"); }
+
+        await Exec(c, """
+            CREATE TABLE dbo.App_ImportRow (TableName sysname NOT NULL, Id int NOT NULL, Hash binary(32) NOT NULL, PRIMARY KEY (TableName, Id));
+            CREATE TABLE dbo.App_ImportLog (Id int IDENTITY PRIMARY KEY, At datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), ByUser nvarchar(128) NOT NULL,
+                FileName nvarchar(500) NOT NULL, BackupDate datetime2 NOT NULL, Summary nvarchar(max) NOT NULL);
+            """);
+        await Exec(c, $"""
+            CREATE VIEW dbo.App_Comments (ID, ReportNo, Client, Contractor, Hse) AS
+            SELECT ID, ReportNo, {Name(concerns[0])}, {Name(concerns[1])}, CommentHSE FROM dbo.Tbl_CommentPlanning
+            """);
+        foreach (var t in await Tables(c, _temp!))
+            await Exec(c, $"""
+                INSERT dbo.App_ImportRow (TableName, Id, Hash) SELECT @table, Id, Hash FROM ({Hashes(t, _temp!)}) x;
+                DBCC CHECKIDENT ({Text($"dbo.{Name(t.Name)}")}, RESEED, {FirstNewId}) WITH NO_INFOMSGS;
+                """, ("@table", t.Name));
+
+        await Exec(c, $"CREATE ROLE {Office}; CREATE ROLE {Contractor}");
+        foreach (var table in Daily.Keys.Append("App_Comments")) await Exec(c, $"GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.{table} TO {Office}, {Contractor}");
+        foreach (var table in Lookups) await Exec(c, $"GRANT SELECT ON dbo.{table} TO {Office}, {Contractor}");
+        foreach (var table in Editable) await Exec(c, $"GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.{table} TO {Office}");
+
+        // AddUsers puts the people back without their passwords. Column statistics hold copies of them, and the last command wipes freed pages.
+        await Exec(c, "TRUNCATE TABLE dbo.Tbl_Users");
+        foreach (var name in await Query(c, "SELECT name FROM sys.stats WHERE object_id = OBJECT_ID(N'dbo.Tbl_Users') AND (auto_created = 1 OR user_created = 1)", r => r.GetString(0)))
+            await Exec(c, $"DROP STATISTICS dbo.Tbl_Users.{Name(name)}");
+        await Exec(c, "EXEC sys.sp_clean_db_free_space @db", ("@db", _temp!));
+    }
+
+    /// <summary>
+    /// Decides per row from three hashes: l at the last import, s in the old system now, n in the new database now.
+    /// Leaves the decisions in #x: Added, Updated, Deleted, Conflict, Recorded (both sides already equal), Forgotten (gone from both).
+    /// </summary>
+    async Task<List<TableCount>> Compare(SqlConnection c, List<Table> tables)
+    {
+        await Exec(c, "CREATE TABLE #x (TableName sysname COLLATE DATABASE_DEFAULT, Id int, Act char(1), Hash binary(32), PRIMARY KEY (TableName, Id))");
+        foreach (var t in tables)
+        {
+            // A day typed in both systems stays as it is in the new one instead of being doubled.
+            var bothSystems = !Daily.ContainsKey(t.Name) ? "" : $"""
+                WHEN l.Hash IS NULL AND n.Hash IS NULL AND EXISTS (SELECT 1 FROM {Name(_temp!)}.dbo.{t.Name} o JOIN dbo.{t.Name} d ON d.ReportDate = o.ReportDate
+                    WHERE o.{Name(t.Id)} = s.Id AND d.{Name(t.Id)} >= {FirstNewId}) THEN 'C'
+                """;
+            await Exec(c, $"""
+                INSERT #x (TableName, Id, Act, Hash)
+                SELECT @table, Id, Act, Hash FROM (
+                    SELECT COALESCE(l.Id, s.Id) Id, s.Hash, CASE
+                        {bothSystems}
+                        WHEN l.Hash IS NULL AND n.Hash IS NULL THEN 'A'
+                        WHEN s.Hash = l.Hash THEN NULL
+                        WHEN s.Hash = n.Hash THEN 'R'
+                        WHEN s.Hash IS NULL AND n.Hash IS NULL THEN 'F'
+                        WHEN s.Hash IS NULL AND n.Hash = l.Hash THEN 'D'
+                        WHEN n.Hash = l.Hash THEN 'U'
+                        ELSE 'C' END Act
+                    FROM (SELECT Id, Hash FROM dbo.App_ImportRow WHERE TableName = @table) l
+                    FULL JOIN ({Hashes(t, _temp!)}) s ON s.Id = l.Id
+                    LEFT JOIN ({Hashes(t, _target)}) n ON n.Id = COALESCE(l.Id, s.Id)) x
+                WHERE Act IS NOT NULL
+                """, ("@table", t.Name));
+        }
+        var acts = (await Query(c, "SELECT TableName, Act, Id FROM #x WHERE Act IN ('A', 'U', 'D', 'C') ORDER BY Id", r => (Table: r.GetString(0), Act: r.GetString(1), Id: r.GetInt32(2))))
+            .ToLookup(x => (x.Table, x.Act), x => x.Id);
+        return tables.Select(t => new TableCount(Title(t.Name), acts[(t.Name, "A")].Count(), acts[(t.Name, "U")].Count(), acts[(t.Name, "D")].Count(), acts[(t.Name, "C")].ToList())).ToList();
+    }
+
+    // shortcut: tables go in name order, a foreign key between them would need parents first; the old database has none.
+    async Task Merge(SqlConnection c, Table t)
+    {
+        var (table, id) = ($"dbo.{Name(t.Name)}", Name(t.Id));
+        var old = $"{Name(_temp!)}.{table} s ON s.{id} = x.Id";
+        var columns = t.Columns.Where(name => name != t.Id).Select(Name).ToList();
+        await Exec(c, $"""
+            DELETE n FROM {table} n JOIN #x x ON x.Id = n.{id} AND x.TableName = @table AND x.Act = 'D';
+            UPDATE n SET {string.Join(", ", columns.Select(name => $"{name} = s.{name}"))}
+                FROM {table} n JOIN #x x ON x.Id = n.{id} AND x.TableName = @table AND x.Act = 'U' JOIN {old};
+            SET IDENTITY_INSERT {table} ON;
+            INSERT {table} ({string.Join(", ", columns.Prepend(id))}) SELECT {string.Join(", ", columns.Prepend(id).Select(name => $"s.{name}"))}
+                FROM #x x JOIN {old} WHERE x.TableName = @table AND x.Act = 'A';
+            SET IDENTITY_INSERT {table} OFF;
+            DELETE r FROM dbo.App_ImportRow r JOIN #x x ON x.TableName = r.TableName AND x.Id = r.Id WHERE r.TableName = @table AND x.Act <> 'C';
+            INSERT dbo.App_ImportRow (TableName, Id, Hash) SELECT TableName, Id, Hash FROM #x WHERE TableName = @table AND Act IN ('A', 'U', 'R');
+            """, ("@table", t.Name));
+    }
+
+    /// <summary>People who are not yet in the new database are added without the password, which goes only to their SQL Server login.</summary>
+    async Task<List<string>> AddUsers(SqlConnection c, List<User> users)
+    {
+        var notes = _preview.Notes.ToList();
+        foreach (var u in users)
+        {
+            if (await Scalar(c, "SELECT 1 FROM dbo.Tbl_Users WHERE UserID = @id", ("@id", u.Id)) != null) continue;
+            await Exec(c, "INSERT dbo.Tbl_Users (UserID, UserName, Department, Active) VALUES (@id, @name, @department, @active)",
+                ("@id", u.Id), ("@name", u.Name), ("@department", u.Department), ("@active", u.Active));
+            if (string.IsNullOrEmpty(u.Password)) continue;
+            switch (await Owner(c, u.Id))
+            {
+                case Account.Foreign: notes.Add($"نام کاربری «{u.Id}» از قبل روی سرور هست، پس تغییری نکرد و به پایگاه داده جدید دسترسی نگرفت."); break;
+                case Account.Missing:
+                    await Exec(c, "SAVE TRANSACTION one_user");
+                    try
+                    {
+                        await CreateLogin(c, u.Id, u.Password, Office);
+                        if (u.Active != true) await Exec(c, $"ALTER LOGIN {Name(u.Id)} DISABLE");
+                    }
+                    catch (SqlException e)
+                    {
+                        await Exec(c, "ROLLBACK TRANSACTION one_user");
+                        notes.Add($"نام کاربری «{u.Id}» ساخته نشد. {e.Message}");
+                    }
+                    break;
+            }
+        }
+        return notes;
+    }
+
+    enum Account { Missing, Ours, Foreign }
+
+    /// <summary>A login counts as ours only when it is already in one of the two roles of the target.</summary>
+    static async Task<Account> Owner(SqlConnection c, string id) => (Account)(int)(await Scalar(c, $"""
+        SELECT CASE WHEN SUSER_ID(@id) IS NULL THEN 0 WHEN EXISTS (
+            SELECT 1 FROM sys.database_role_members m JOIN sys.database_principals u ON u.principal_id = m.member_principal_id
+            WHERE u.sid = SUSER_SID(@id) AND u.name = @id AND m.role_principal_id IN (USER_ID('{Office}'), USER_ID('{Contractor}'))) THEN 1 ELSE 2 END
+        """, ("@id", id)))!;
+
+    // The old passwords are short, so the Windows password policy would refuse them.
+    Task CreateLogin(SqlConnection c, string id, string password, string role) => Exec(c, $"""
+        CREATE LOGIN {Name(id)} WITH PASSWORD = {Text(password)}, CHECK_POLICY = OFF, DEFAULT_DATABASE = {Name(_target)};
+        DROP USER IF EXISTS {Name(id)};
+        CREATE USER {Name(id)} FOR LOGIN {Name(id)};
+        ALTER ROLE {role} ADD MEMBER {Name(id)};
+        """);
+
+    /// <summary>False when it does not exist. One that this tool did not prepare may be the live old database, so it is refused.</summary>
+    async Task<bool> TargetExists(SqlConnection c)
+    {
+        if (await Scalar(c, "SELECT DB_ID(@db)", ("@db", _target)) == null) return false;
+        if (await Scalar(c, "SELECT OBJECT_ID(QUOTENAME(@db) + N'.dbo.App_ImportLog', N'U')", ("@db", _target)) == null)
+            throw new StoreException($"پایگاه داده «{_target}» را این سامانه نساخته است و شاید پایگاه داده سامانه قبلی باشد، پس هیچ تغییری در آن داده نشد. برای سامانه جدید نام دیگری بگذارید.");
+        return true;
+    }
+
+    /// <summary>The lock keeps a second administrator waiting until this import ends.</summary>
+    static async Task RefuseOlder(SqlConnection c, DateTime backup)
+    {
+        if (await Scalar(c, "SELECT MAX(BackupDate) FROM dbo.App_ImportLog WITH (TABLOCKX, HOLDLOCK)") is DateTime last && backup < last)
+            throw new StoreException("این پشتیبان از آخرین پشتیبانِ منتقل‌شده قدیمی‌تر است و پذیرفته نشد.");
+    }
+
+    async Task<List<Table>> SharedTables(SqlConnection c)
+    {
+        var (tables, old) = (await Tables(c, _target), await Tables(c, _temp!));
+        var missing = tables.SelectMany(t => old.Find(o => o.Name == t.Name) is { } o ? t.Columns.Except(o.Columns).Select(name => $"{t.Name}.{name}") : [t.Name]).ToList();
+        return missing.Count == 0 ? tables : throw new StoreException($"ساختار پشتیبان با پایگاه داده جدید یکی نیست. در پشتیبان نیست: {string.Join("، ", missing)}");
+    }
+
+    /// <summary>Tables whose primary key is an int identity, with the columns that hold data.</summary>
+    static async Task<List<Table>> Tables(SqlConnection c, string db)
+    {
+        var rows = await Query(c, $"""
+            SELECT t.name, k.name, c.name FROM {Name(db)}.sys.tables t
+            JOIN {Name(db)}.sys.indexes i ON i.object_id = t.object_id AND i.is_primary_key = 1
+            JOIN {Name(db)}.sys.index_columns ic ON ic.object_id = t.object_id AND ic.index_id = i.index_id
+            JOIN {Name(db)}.sys.columns k ON k.object_id = t.object_id AND k.column_id = ic.column_id AND k.is_identity = 1 AND k.system_type_id = TYPE_ID('int')
+            JOIN {Name(db)}.sys.columns c ON c.object_id = t.object_id AND c.is_computed = 0 AND c.system_type_id <> TYPE_ID('timestamp')
+            WHERE t.schema_id = 1 AND t.name <> N'Tbl_Users' AND t.name NOT LIKE N'App[_]%'
+            ORDER BY t.name, c.column_id
+            """, r => (Table: r.GetString(0), Id: r.GetString(1), Column: r.GetString(2)));
+        return rows.GroupBy(r => (r.Table, r.Id), r => r.Column).Select(g => new Table(g.Key.Table, g.Key.Id, [.. g])).ToList();
+    }
+
+    static string Hashes(Table t, string db) => $"""
+        SELECT t.{Name(t.Id)} Id, HASHBYTES('SHA2_256', (SELECT {string.Join(", ", t.Columns.Select(name => $"t.{Name(name)}"))}
+            FOR JSON PATH, INCLUDE_NULL_VALUES, WITHOUT_ARRAY_WRAPPER)) Hash FROM {Name(db)}.dbo.{Name(t.Name)} t
+        """;
+
+    static string Title(string table) => Daily.GetValueOrDefault(table) ?? (table == "Tbl_CommentPlanning" ? "یادداشت‌های گزارش" : Registers.All.FirstOrDefault(r => r.Name == table)?.Title ?? table);
+
+    /// <summary>Drops the restored copy, which holds the old passwords. Returns a message when that failed.</summary>
+    async Task<string?> Drop()
+    {
+        if (_temp == null) return null;
+        try
+        {
+            await using var c = await Open();
+            await Exec(c, $"""
+                IF EXISTS (SELECT 1 FROM sys.databases WHERE name = {Text(_temp)} AND state = 0) ALTER DATABASE {Name(_temp)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+                DROP DATABASE IF EXISTS {Name(_temp)};
+                """);
+            _temp = null;
+            return null;
+        }
+        catch (SqlException e) { return $"پایگاه داده موقت «{_temp}» حذف نشد. آن را دستی حذف کنید. {e.Message}"; }
+    }
+
+    async Task<ImportResult> Run(Func<SqlConnection, Task<ImportResult>> work)
+    {
+        try
+        {
+            await using var c = await Open();
+            return await work(c);
+        }
+        catch (Exception e) when (e is SqlException or StoreException)
+        {
+            throw new StoreException($"{Failed(e).Message} {await Drop()}".Trim(), e);
+        }
+    }
+
+    static StoreException Failed(Exception e) => e as StoreException ?? new($"خطای SQL Server: {e.Message}", e);
+
+    async Task<SqlConnection> Open()
+    {
+        if (_target == "") throw new StoreException("نام پایگاه داده جدید مشخص نشده است.");
+        // Pooling would keep the copy in use after this class is done with it. Restoring can take long.
+        var c = new SqlConnection(new SqlConnectionStringBuilder(connectionString) { InitialCatalog = "master", Pooling = false, CommandTimeout = 3600 }.ConnectionString);
+        try
+        {
+            await c.OpenAsync();
+            if (await Scalar(c, "SELECT IS_SRVROLEMEMBER('sysadmin')") is not 1) throw new StoreException("این کار فقط با حساب مدیر SQL Server (sysadmin) ممکن است.");
+            return c;
+        }
+        catch { await c.DisposeAsync(); throw; }
+    }
+
+    static string Name(string name) => $"[{name.Replace("]", "]]")}]";
+    static string Text(string text) => $"N'{text.Replace("'", "''")}'";
+
+    static SqlCommand Command(SqlConnection c, string sql, (string Name, object? Value)[] values)
+    {
+        var command = new SqlCommand(sql, c);
+        foreach (var (name, value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        return command;
+    }
+
+    static async Task Exec(SqlConnection c, string sql, params (string, object?)[] values)
+    {
+        await using var command = Command(c, sql, values);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    static async Task<object?> Scalar(SqlConnection c, string sql, params (string, object?)[] values)
+    {
+        await using var command = Command(c, sql, values);
+        return await command.ExecuteScalarAsync() is { } value and not DBNull ? value : null;
+    }
+
+    static async Task<List<T>> Query<T>(SqlConnection c, string sql, Func<SqlDataReader, T> read, params (string, object?)[] values)
+    {
+        await using var command = Command(c, sql, values);
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<T>();
+        while (await reader.ReadAsync()) rows.Add(read(reader));
+        return rows;
+    }
+}

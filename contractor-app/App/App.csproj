@@ -7,6 +7,12 @@
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
     <RootNamespace>ContractorApp.App</RootNamespace>
     <AssemblyName>ContractorApp</AssemblyName>
+    <PublishSingleFile>true</PublishSingleFile>
+    <PublishSelfContained>true</PublishSelfContained>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- The fonts load from disk, so they have to unpack with the runtime. -->
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <DebugType>embedded</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj" />

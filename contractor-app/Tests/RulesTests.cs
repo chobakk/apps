@@ -14,6 +14,7 @@ public class RulesTests
         r => r.Weather.TempMax = 61,
         r => r.Narratives[0].Activity = "",
         r => r.Narratives[0].Qty = -1,
+        r => r.Narratives[0].Qty = 1.234m,
         r => r.Narratives[0].Tag = new string('x', 51),
         r => r.ManPower[0].LocalDay = -1,
         r => r.Comments.Hse = new string('x', 501));

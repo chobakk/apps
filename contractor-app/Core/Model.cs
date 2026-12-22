@@ -7,7 +7,7 @@ public class DailyReport
 {
     public DateOnly ReportDate { get; set; }
     public string ReportNo { get; set; } = "";
-    /// <summary>0 = never saved. A save with an old version is refused, so nobody overwrites another user's edit.</summary>
+    /// <summary>0 = never saved, otherwise any number that changes with the content. A save with an old version is refused, so nobody overwrites another user's edit.</summary>
     public int Version { get; set; }
     public Weather Weather { get; set; } = new();
     public List<Narrative> Narratives { get; set; } = [];
@@ -26,6 +26,9 @@ public class Weather
 
 public class Narrative
 {
+    /// <summary>Row number in the database, 0 for a new row. The same goes for the other lists.</summary>
+    public int Id { get; set; }
+    public string Caption { get; set; } = "";
     public string Unit { get; set; } = "";
     public string Activity { get; set; } = "";
     public string Description { get; set; } = "";
@@ -39,6 +42,7 @@ public class Narrative
 
 public class ManPower
 {
+    public int Id { get; set; }
     public int JobId { get; set; }
     public int LocalDay { get; set; }
     public int LocalNight { get; set; }
@@ -53,6 +57,7 @@ public class ManPower
 
 public class Machinery
 {
+    public int Id { get; set; }
     public int MachinId { get; set; }
     public int DayQty { get; set; }
     public int NightQty { get; set; }
@@ -69,13 +74,17 @@ public class Comments
 
 public record JobTitle(int Id, string Name, string Department, bool Direct);
 public record Machine(int Id, string Name, string Department);
-public record Lookups(List<JobTitle> JobTitles, List<Machine> Machines, List<string> Units, List<string> Uoms);
+public record Lookups(List<JobTitle> JobTitles, List<Machine> Machines, List<string> Units, List<string> Uoms)
+{
+    /// <summary>Office users also get the registers; contractors only the daily report.</summary>
+    public bool Office { get; init; }
+}
 
 public record DaySummary(DateOnly ReportDate, string ReportNo, int Present);
 public record Login(string UserId, string Password);
 
 public class StoreException(string message, Exception? inner = null) : Exception(message, inner);
-public class ConflictException() : StoreException("این گزارش را کاربر دیگری تغییر داده است. گزارش را دوباره باز کنید و تغییرات خود را وارد کنید.");
+public class ConflictException() : StoreException("کاربر دیگری همین داده را تغییر داده است. آن را دوباره باز کنید و تغییرات خود را وارد کنید.");
 
 public interface IReportStore
 {
@@ -84,8 +93,14 @@ public interface IReportStore
     Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to);
     /// <summary>Returns an empty report with version 0 when the day has none.</summary>
     Task<DailyReport> Get(DateOnly date);
-    /// <summary>Returns the new version.</summary>
-    Task<int> Save(DailyReport report);
+    /// <summary>Returns the report as stored, with its new version and row numbers.</summary>
+    Task<DailyReport> Save(DailyReport report);
+
+    Task<RowPage> GetRows(string table, string search, int skip);
+    /// <summary>The rows of a table as id and label, for columns that point at it.</summary>
+    Task<List<Choice>> GetChoices(string table);
+    /// <summary>All changes are stored, or none.</summary>
+    Task SaveRows(string table, List<RowChange> changes);
 }
 
 public static class Rules
@@ -97,6 +112,8 @@ public static class Rules
         return known.SelectMany(id => lines.Where(l => idOf(l) == id).DefaultIfEmpty(create(id)))
             .Concat(lines.Where(l => !known.Contains(idOf(l)))).ToList();
     }
+
+    public static DailyReport Copy(DailyReport r) => JsonSerializer.Deserialize<DailyReport>(JsonSerializer.Serialize(r, Json), Json)!;
 
     // A JSON null for a required field is rejected instead of surfacing later as a crash.
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true };
@@ -121,10 +138,10 @@ public static class Rules
         foreach (var (i, n) in r.Narratives.Index())
         {
             var row = Shamsi.Digits($"فعالیت ردیف {i + 1}: ");
-            Check(n.Activity.Trim() != "", row + "عنوان فعالیت خالی است.");
-            Check(n.Qty is >= 0 and < 10_000_000, row + "مقدار نامعتبر است.");
+            Check((n.Activity + n.Description).Trim() != "", row + "عنوان فعالیت خالی است.");
+            Check(n.Qty is >= 0 and < 10_000_000 && decimal.Round(n.Qty, 2) == n.Qty, row + "مقدار نامعتبر است.");
             Length(n.Description, 500, row + "شرح");
-            foreach (var (value, name) in new[] { (n.Unit, "واحد"), (n.Activity, "عنوان"), (n.Tag, "تگ"), (n.Eleman, "المان"),
+            foreach (var (value, name) in new[] { (n.Caption, "وضعیت"), (n.Unit, "واحد"), (n.Activity, "عنوان"), (n.Tag, "تگ"), (n.Eleman, "المان"),
                          (n.Axis, "محور"), (n.Uom, "یکا"), (n.SubContractor, "پیمانکار جزء") })
                 Length(value, 50, row + name);
         }

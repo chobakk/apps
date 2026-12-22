@@ -21,6 +21,23 @@ public static class Shamsi
     public static string Long(DateOnly date) =>
         Digits($"{Weekday(date)} {DayMonth(date)} {Cal.GetYear(date.ToDateTime(TimeOnly.MinValue))}");
 
+    /// <summary>1405/10/01, the form people type.</summary>
+    public static string Short(DateOnly date)
+    {
+        var d = date.ToDateTime(TimeOnly.MinValue);
+        return Digits($"{Cal.GetYear(d)}/{Cal.GetMonth(d):00}/{Cal.GetDayOfMonth(d):00}");
+    }
+
+    public static bool TryParse(string text, out DateOnly date)
+    {
+        date = default;
+        var parts = Latin(text).Split('/', '-');
+        if (parts.Length != 3 || !int.TryParse(parts[0], out var y) || !int.TryParse(parts[1], out var m) || !int.TryParse(parts[2], out var d)
+            || y is < 1300 or > 1500 || m is < 1 or > 12 || d < 1 || d > Cal.GetDaysInMonth(y, m)) return false;
+        date = DateOnly.FromDateTime(Cal.ToDateTime(y, m, d, 0, 0, 0, 0));
+        return true;
+    }
+
     public static string Digits(string text) =>
         string.Concat(text.Select(c => c is >= '0' and <= '9' ? (char)(c - '0' + '۰') : c));
 

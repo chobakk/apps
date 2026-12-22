@@ -1,46 +1,142 @@
+using System.ComponentModel;
 using ContractorApp.Core;
 using static ContractorApp.App.Ui;
 
 namespace ContractorApp.App;
 
+/// <summary>Chooses where the data comes from: the web service, the office database, this computer, or sample data.</summary>
 class LoginForm : Form
 {
-    public LoginForm(ApiClient api)
+    static readonly string[] Modes = ["اینترنت", "شبکه دفتر", "بدون اتصال"];
+
+    readonly Settings _settings = Settings.Current;
+    readonly Panel _fields = new();
+    readonly Label _error = new() { ForeColor = Bad };
+    readonly ActionButton _enter = new("ورود", Look.Primary), _sample = new("مشاهده با داده نمونه", Look.Quiet), _setup = new("راه‌اندازی پایگاه داده", Look.Quiet);
+    readonly FlowLayoutPanel _modes = new() { WrapContents = false };
+    TextBox _password = new();
+    int _y;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public IReportStore? Store { get; private set; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Source { get; private set; } = "";
+
+    public LoginForm()
     {
         Text = "ورود به سامانه پیمانکاران";
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
         (RightToLeft, StartPosition, FormBorderStyle, MaximizeBox) = (RightToLeft.Yes, FormStartPosition.CenterScreen, FormBorderStyle.FixedDialog, false);
-        ClientSize = new Size(S(360), S(312));
+        ClientSize = new Size(S(400), S(512));
 
-        void Place(Control c, int y, int height) { c.SetBounds(S(32), S(y), S(296), S(height)); Controls.Add(c); }
-        var user = new TextBox { BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = 20, AccessibleName = "نام کاربری" };
-        var password = new TextBox { BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = 50, UseSystemPasswordChar = true, AccessibleName = "رمز عبور" };
-        var error = new Label { ForeColor = Bad };
-        var enter = new ActionButton("ورود", Look.Primary);
+        void Place(Control c, int y, int height) { c.SetBounds(S(32), S(y), S(336), S(height)); Controls.Add(c); }
+        Place(new Label { Text = "سامانه پیمانکاران", Font = Heading }, 20, 32);
+        Place(_modes, 58, 41);
+        Place(_fields, 110, 264);
+        Place(_error, 376, 48);
+        Place(_enter, 426, 34);
+        _sample.SetBounds(S(400) - S(32) - _sample.Width, S(470), _sample.Width, S(30));
+        _setup.SetBounds(S(32), S(470), _setup.Width, S(30));
+        Controls.AddRange(_sample, _setup);
+        AcceptButton = _enter;
 
-        Place(new Label { Text = "سامانه پیمانکاران", Font = Heading }, 24, 32);
-        Place(new Label { Text = "نام کاربری", ForeColor = Mute }, 70, 22);
-        Place(new Field(user), 92, 34);
-        Place(new Label { Text = "رمز عبور", ForeColor = Mute }, 136, 22);
-        Place(new Field(password), 158, 34);
-        Place(error, 200, 46);
-        Place(enter, 254, 34);
-        AcceptButton = enter;
-
-        enter.Click += async (_, _) =>
+        foreach (var (i, name) in Modes.Index())
         {
-            (enter.Enabled, error.Text) = (false, "");
-            try
-            {
-                await api.Login(user.Text.Trim(), password.Text);
-                DialogResult = DialogResult.OK;
-            }
-            catch (StoreException e)
-            {
-                (enter.Enabled, error.Text) = (true, e.Message);
-                password.Focus();
-                password.SelectAll();
-            }
+            var tab = new TabButton(name) { Checked = i == _settings.Mode };
+            tab.CheckedChanged += (_, _) => { if (tab.Checked) Show(i); };
+            _modes.Controls.Add(tab);
+        }
+        Show(Math.Clamp(_settings.Mode, 0, Modes.Length - 1));
+
+        _enter.Click += async (_, _) => await SignIn();
+        _sample.Click += (_, _) => Finish(new SampleStore(DateOnly.FromDateTime(DateTime.Today)), "داده نمونه");
+        _setup.Click += (_, _) =>
+        {
+            if (!HasServer()) return;
+            using var form = new SetupForm(SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text));
+            form.ShowDialog(this);
         };
+    }
+
+    void Show(int mode)
+    {
+        (_settings.Mode, _error.Text, _y, _setup.Visible) = (mode, "", 0, mode == 1);
+        foreach (var old in _fields.Controls.Cast<Control>().ToList()) old.Dispose();
+        if (mode == 2)
+        {
+            _fields.Controls.Add(new Label
+            {
+                Dock = DockStyle.Fill, ForeColor = Mute,
+                Text = "گزارش‌ها روی همین رایانه نگه‌داری می‌شوند.\n\nبار اول فایلی را که دفتر فرستاده است با «ورود فایل» باز کنید تا فهرست مشاغل و ماشین‌آلات بیاید. سپس گزارش‌ها را با «خروجی فایل» برای دفتر بفرستید.",
+            });
+            return;
+        }
+        if (mode == 0) Input("نشانی سرویس", _settings.Address, v => _settings.Address = v, 200);
+        else
+        {
+            Input("نام سرور", _settings.Server, v => _settings.Server = v, 128);
+            Input("نام پایگاه داده", _settings.Database, v => _settings.Database = v, 128);
+        }
+        Input(mode == 1 ? "نام کاربری (خالی: حساب ویندوز)" : "نام کاربری", _settings.User, v => _settings.User = v, 20);
+        _password = Input("رمز عبور", "", _ => { }, 128);
+        _password.UseSystemPasswordChar = true;
+    }
+
+    TextBox Input(string caption, string value, Action<string> set, int max)
+    {
+        var box = new TextBox { Text = value, BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = max, AccessibleName = caption };
+        box.TextChanged += (_, _) => set(box.Text.Trim());
+        _fields.Controls.Add(new Label { Text = caption, ForeColor = Mute, Bounds = new(0, S(_y), S(336), S(22)) });
+        _fields.Controls.Add(new Field(box) { Bounds = new(0, S(_y + 22), S(336), S(34)) });
+        _y += 65;
+        return box;
+    }
+
+    bool HasServer()
+    {
+        _error.Text = _settings.Server == "" || _settings.Database == "" ? "نام سرور و پایگاه داده را وارد کنید." : "";
+        return _error.Text == "";
+    }
+
+    async Task SignIn()
+    {
+        _error.Text = "";
+        SetBusy(true);
+        try
+        {
+            switch (_settings.Mode)
+            {
+                case 0:
+                    // Passwords travel in the login call, so plain HTTP is accepted only for this computer.
+                    if (!Uri.TryCreate(_settings.Address, UriKind.Absolute, out var address) || !(address.Scheme == "https" || address is { Scheme: "http", IsLoopback: true }))
+                        throw new StoreException("نشانی سرویس باید با https شروع شود.");
+                    var api = new ApiClient(address);
+                    await api.Login(_settings.User, _password.Text);
+                    Finish(api, "متصل به سرور");
+                    break;
+                case 1:
+                    if (!HasServer()) return;
+                    Finish(await SqlStore.Login(SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text), _settings.User, allowAdmin: true)
+                        ?? throw new StoreException("ورود پذیرفته نشد. نام کاربری، رمز عبور و نام پایگاه داده را بررسی کنید."), "شبکه دفتر");
+                    break;
+                default:
+                    Finish(new LocalStore(Settings.LocalData), "بدون اتصال");
+                    break;
+            }
+        }
+        catch (StoreException e)
+        {
+            _error.Text = e.Message;
+        }
+        finally { SetBusy(false); }
+        if (_error.Text != "" && _settings.Mode != 2) { _password.Focus(); _password.SelectAll(); }
+    }
+
+    void SetBusy(bool busy) => _modes.Enabled = _fields.Enabled = _enter.Enabled = _sample.Enabled = _setup.Enabled = !busy;
+
+    void Finish(IReportStore store, string source)
+    {
+        (Store, Source, DialogResult) = (store, source, DialogResult.OK);
+        _settings.Save();
     }
 }

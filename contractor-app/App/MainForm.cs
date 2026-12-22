@@ -6,6 +6,7 @@ namespace ContractorApp.App;
 
 class MainForm : Form
 {
+    const string Daily = "گزارش روزانه";
     static readonly string[] Weathers = ["آفتابی", "ابری", "بارانی", "برفی", "باد شدید"];
     static readonly string[] Shifts = ["روز", "شب", "روز و شب"];
 
@@ -16,7 +17,7 @@ class MainForm : Form
     DailyReport _report;
     List<DaySummary> _days = [];
     DateOnly _lastDay;
-    bool _dirty, _busy;
+    bool _dirty, _busy, _refused;
     int _tab;
 
     Panel _main = null!, _entry = null!;
@@ -28,6 +29,9 @@ class MainForm : Form
     Field _number = null!;
     DayList _list = null!;
     EntryGrid? _grid;
+    string _module = Daily;
+    RegisterPage? _page;
+    Control _top = null!;
 
     public MainForm(IReportStore store, string source)
     {
@@ -39,7 +43,7 @@ class MainForm : Form
         MinimumSize = new Size(Math.Min(S(1060), screen.Width), Math.Min(S(600), screen.Height));
         Render();
         Shown += async (_, _) => await Open(_today);
-        FormClosing += (_, e) => e.Cancel = _busy || !MayDiscard();
+        FormClosing += (_, e) => e.Cancel = _busy || !MayLeave();
     }
 
     // ---- data ----
@@ -54,16 +58,25 @@ class MainForm : Form
         }
         await Busy(async () =>
         {
-            if (_lookups.JobTitles.Count == 0) _lookups = await _store.GetLookups();
+            if (_lookups.JobTitles.Count == 0)
+            {
+                _lookups = await _store.GetLookups();
+                ShowTop();
+            }
             if (_days.Count == 0) await LoadDays();
             var report = await _store.Get(date);
-            report.ManPower = Rules.Fill(report.ManPower, _lookups.JobTitles.Select(j => j.Id), m => m.JobId, id => new ManPower { JobId = id });
-            report.Machinery = Rules.Fill(report.Machinery, _lookups.Machines.Select(m => m.Id), m => m.MachinId, id => new Machinery { MachinId = id });
+            FillLines(report);
             (_report, _dirty) = (report, false);
             ShowReport();
         });
         // After a failed load the list must point at the report that is still on screen.
         _list.Select(_report.ReportDate);
+    }
+
+    void FillLines(DailyReport report)
+    {
+        report.ManPower = Rules.Fill(report.ManPower, _lookups.JobTitles.Select(j => j.Id), m => m.JobId, id => new ManPower { JobId = id });
+        report.Machinery = Rules.Fill(report.Machinery, _lookups.Machines.Select(m => m.Id), m => m.MachinId, id => new Machinery { MachinId = id });
     }
 
     async Task LoadDays() => _days = await _store.GetDays(_lastDay.AddDays(1 - DayList.Length), _lastDay);
@@ -83,12 +96,18 @@ class MainForm : Form
     {
         if (_busy) return;
         _grid?.EndEdit();
+        // The click on save itself makes the grid read the last typed value; if that was refused the user must see it first.
+        if (_refused)
+        {
+            _refused = false;
+            return;
+        }
         var report = new DailyReport
         {
             ReportDate = _report.ReportDate, ReportNo = _report.ReportNo.Trim(), Version = _report.Version, Weather = _report.Weather,
             Narratives = _report.Narratives, Comments = _report.Comments,
-            ManPower = _report.ManPower.FindAll(m => m.Present() + m.Resting() > 0),
-            Machinery = _report.Machinery.FindAll(m => m.DayQty + m.NightQty + m.IdleQty + m.RepairQty > 0),
+            ManPower = _report.ManPower.FindAll(m => m.Id > 0 || m.Present() + m.Resting() > 0),
+            Machinery = _report.Machinery.FindAll(m => m.Id > 0 || m.DayQty + m.NightQty + m.IdleQty + m.RepairQty > 0),
         };
         _number.Invalid = report.ReportNo == "";
         if (Rules.Validate(report) is { Count: > 0 } errors)
@@ -98,9 +117,10 @@ class MainForm : Form
         }
         await Busy(async () =>
         {
-            _report.Version = await _store.Save(report);
-            _dirty = false;
-            UpdateFigures();
+            var saved = await _store.Save(report);
+            FillLines(saved);
+            (_report, _dirty) = (saved, false);
+            ShowReport();
             // Kept local: a failed refresh of the list must not look like a failed save.
             _days.RemoveAll(d => d.ReportDate == report.ReportDate);
             _days.Add(new DaySummary(report.ReportDate, report.ReportNo, report.ManPower.Sum(m => m.Present())));
@@ -129,6 +149,45 @@ class MainForm : Form
         return !_dirty || Confirm(this, "تغییرات این روز ذخیره نشده است. بدون ذخیره ادامه می‌دهید؟");
     }
 
+    bool MayLeave() => _page?.MayDiscard() ?? MayDiscard();
+
+    async void Switch(string module)
+    {
+        if (module == _module) return;
+        if (_busy || !MayLeave())
+        {
+            ShowTop();
+            return;
+        }
+        (_module, _dirty) = (module, false);
+        Render();
+        if (module == Daily) await Open(_report.ReportDate);
+    }
+
+    async Task Import()
+    {
+        if (_busy || !MayDiscard()) return;
+        _dirty = false;
+        if (!ExchangeFiles.Import(this, _store)) return;
+        (_lookups, _days) = (new([], [], [], []), []);
+        await Open(_report.ReportDate);
+    }
+
+    void PrintReport()
+    {
+        _grid?.EndEdit();
+        try { PrintFile.Open(Core.Print.Report(_report, _lookups, PrintFile.Font())); }
+        catch (StoreException e) { ShowMessage(e.Message); }
+    }
+
+    void Export()
+    {
+        using var form = new ExportForm(_store, Settings.Current.Contractor);
+        form.ShowDialog(this);
+        Settings.Current.Contractor = form.Contractor;
+        Settings.Current.Save();
+    }
+
     void Touch()
     {
         _dirty = true;
@@ -138,6 +197,7 @@ class MainForm : Form
 
     void ShowMessage(string text)
     {
+        _refused = false;
         _message.Text = text;
         _message.Visible = text != "";
     }
@@ -165,13 +225,27 @@ class MainForm : Form
         SuspendLayout();
         foreach (var old in Controls.Cast<Control>().ToList()) old.Dispose();
         (BackColor, ForeColor, FormCaptionBackColor) = (Chrome, Ink, Page);
+        _page = null;
+        if (_module != Daily)
+        {
+            Controls.Add(_page = new RegisterPage(_store, _module));
+            Controls.Add(_top = TopBar());
+            ResumeLayout(true);
+            return;
+        }
         // Docking runs from the last added control to the first, so the filling one goes in first.
         Controls.Add(_main = new Panel { Dock = DockStyle.Fill, BackColor = Page });
         Controls.Add(SideBar());
         Controls.Add(StatusBar());
-        Controls.Add(TopBar());
+        Controls.Add(_top = TopBar());
         ShowReport();
         ResumeLayout(true);
+    }
+
+    void ShowTop()
+    {
+        _top.Dispose();
+        Controls.Add(_top = TopBar());
     }
 
     void ShowReport()
@@ -194,8 +268,12 @@ class MainForm : Form
     {
         var bar = Ruled(new Panel { Dock = DockStyle.Top, Height = S(41) + 1, BackColor = Page, Padding = new Padding(S(8), 0, S(16), 0) }, DockStyle.Bottom);
         var modules = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        foreach (var (name, ready) in new[] { ("گزارش روزانه", true), ("انبار", false), ("صورت‌وضعیت", false), ("مدارک", false) })
-            modules.Controls.Add(new TabButton(name) { Checked = ready, Enabled = ready, TabStop = false });
+        foreach (var name in (_lookups.Office ? Registers.All.Select(r => r.Module).Distinct() : []).Prepend(Daily))
+        {
+            var module = new TabButton(name) { Checked = name == _module };
+            module.CheckedChanged += (_, _) => { if (module.Checked) BeginInvoke(() => Switch(name)); };
+            modules.Controls.Add(module);
+        }
 
         var themes = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false };
         foreach (var (name, dark) in new[] { ("روشن", false), ("تیره", true) })
@@ -213,6 +291,12 @@ class MainForm : Form
 
     void SwitchTheme(bool dark)
     {
+        // A register is loaded again, so its unsaved rows would be lost.
+        if (_page?.MayDiscard() == false)
+        {
+            ShowTop();
+            return;
+        }
         _grid?.EndEdit();
         SetTheme(dark);
         Application.SetColorMode(dark ? SystemColorMode.Dark : SystemColorMode.Classic);
@@ -222,7 +306,7 @@ class MainForm : Form
 
     Control SideBar()
     {
-        var side = Ruled(new Panel { Dock = DockStyle.Right, Width = S(300), BackColor = Chrome }, DockStyle.Left);
+        var side = Ruled(new Panel { Dock = DockStyle.Right, Width = S(352), BackColor = Chrome }, DockStyle.Left);
         var top = new Panel { Dock = DockStyle.Top, Height = S(46), Padding = new Padding(S(6), S(7), S(12), S(7)) };
         top.Controls.Add(_range = new Label { Dock = DockStyle.Fill, Font = Bold, TextAlign = ContentAlignment.MiddleLeft });
 
@@ -279,6 +363,14 @@ class MainForm : Form
         bar.Controls.Add(_undo);
         bar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = S(8) });
         bar.Controls.Add(_save);
+        foreach (var (text, click) in new (string, Action)[] { ("چاپ", PrintReport), ("خروجی فایل", Export), ("ورود فایل", async () => await Import()) })
+        {
+            var button = new ActionButton(text, Look.Quiet) { Dock = DockStyle.Left };
+            button.Click += (_, _) => click();
+            // The filling label stays first, so the buttons take their room before it.
+            bar.Controls.Add(button);
+            bar.Controls.SetChildIndex(button, 1);
+        }
         return bar;
     }
 
@@ -372,7 +464,13 @@ class MainForm : Form
         if (_grid != null)
         {
             _grid.Edited += Touch;
-            _grid.Rejected += ShowMessage;
+            _grid.Rejected += text =>
+            {
+                ShowMessage(text);
+                _refused = true;
+            };
+            // Without this the save button would stay off until the typed cell is left.
+            _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid?.IsCurrentCellDirty == true) _save.Enabled = _undo.Enabled = true; };
         }
         _entry.Controls.Add(_grid ?? (_tab == 3 ? Notes() : new Label
         {
@@ -382,20 +480,21 @@ class MainForm : Form
     }
 
     EntryGrid Activities() => EntryGrid.For(_report.Narratives,
-        Column<Narrative>.Text("واحد", 12, n => n.Unit, (n, v) => n.Unit = v, _lookups.Units),
-        Column<Narrative>.Text("فعالیت", 14, n => n.Activity, (n, v) => n.Activity = v),
-        Column<Narrative>.Text("شرح", 27, n => n.Description, (n, v) => n.Description = v),
-        Column<Narrative>.Text("تگ", 9, n => n.Tag, (n, v) => n.Tag = v),
-        Column<Narrative>.Text("المان", 11, n => n.Eleman, (n, v) => n.Eleman = v),
-        Column<Narrative>.Text("محور", 8, n => n.Axis, (n, v) => n.Axis = v),
+        Column<Narrative>.Text("وضعیت", 11, n => n.Caption, (n, v) => n.Caption = v, ["شروع", "ادامه", "اتمام", "شروع و اتمام"]),
+        Column<Narrative>.Text("واحد", 11, n => n.Unit, (n, v) => n.Unit = v, _lookups.Units),
+        Column<Narrative>.Text("فعالیت", 15, n => n.Activity, (n, v) => n.Activity = v),
+        Column<Narrative>.Text("شرح", 22, n => n.Description, (n, v) => n.Description = v),
+        Column<Narrative>.Text("تگ", 11, n => n.Tag, (n, v) => n.Tag = v),
+        Column<Narrative>.Text("المان", 13, n => n.Eleman, (n, v) => n.Eleman = v),
+        Column<Narrative>.Text("محور", 9, n => n.Axis, (n, v) => n.Axis = v),
         new("مقدار", 9, n => Shamsi.Digits(n.Qty.ToString("0.####")), (n, v) =>
         {
-            if (!decimal.TryParse(v == "" ? "0" : v, NumberStyles.AllowDecimalPoint, null, out var qty)) return false;
+            if (!decimal.TryParse(v == "" ? "0" : v, NumberStyles.AllowDecimalPoint, null, out var qty) || decimal.Round(qty, 2) != qty) return false;
             n.Qty = qty;
             return true;
         }, Number: true),
-        Column<Narrative>.Text("یکا", 11, n => n.Uom, (n, v) => n.Uom = v, _lookups.Uoms),
-        Column<Narrative>.Text("پیمانکار جزء", 15, n => n.SubContractor, (n, v) => n.SubContractor = v));
+        Column<Narrative>.Text("یکا", 12, n => n.Uom, (n, v) => n.Uom = v, _lookups.Uoms),
+        Column<Narrative>.Text("پیمانکار جزء", 18, n => n.SubContractor, (n, v) => n.SubContractor = v));
 
     EntryGrid People()
     {

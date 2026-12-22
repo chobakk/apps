@@ -23,8 +23,13 @@ class ApiClient(Uri address) : IReportStore
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to) =>
         Send<List<DaySummary>>(() => _http.GetAsync($"/api/reports?from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}"));
     public Task<DailyReport> Get(DateOnly date) => Send<DailyReport>(() => _http.GetAsync($"/api/reports/{date:yyyy-MM-dd}"));
-    public Task<int> Save(DailyReport report) =>
-        Send<int>(() => _http.PutAsJsonAsync($"/api/reports/{report.ReportDate:yyyy-MM-dd}", report, Rules.Json));
+    public Task<DailyReport> Save(DailyReport report) =>
+        Send<DailyReport>(() => _http.PutAsJsonAsync($"/api/reports/{report.ReportDate:yyyy-MM-dd}", report, Rules.Json));
+
+    public Task<RowPage> GetRows(string table, string search, int skip) =>
+        Send<RowPage>(() => _http.GetAsync($"/api/tables/{table}?search={Uri.EscapeDataString(search)}&skip={skip}"));
+    public Task<List<Choice>> GetChoices(string table) => Send<List<Choice>>(() => _http.GetAsync($"/api/tables/{table}/choices"));
+    public Task SaveRows(string table, List<RowChange> changes) => Send<bool>(() => _http.PostAsJsonAsync($"/api/tables/{table}", changes, Rules.Json));
 
     static async Task<T> Send<T>(Func<Task<HttpResponseMessage>> call, string unauthorized = "زمان ورود شما تمام شده است. برنامه را ببندید و دوباره وارد شوید.")
     {
@@ -36,6 +41,8 @@ class ApiClient(Uri address) : IReportStore
                 case HttpStatusCode.Conflict: throw new ConflictException();
                 case HttpStatusCode.Unauthorized: throw new StoreException(unauthorized);
                 case HttpStatusCode.TooManyRequests: throw new StoreException("تعداد تلاش‌ها زیاد بود. یک دقیقه دیگر دوباره امتحان کنید.");
+                case HttpStatusCode.Forbidden: throw new StoreException("شما به این بخش دسترسی ندارید.");
+                case HttpStatusCode.BadRequest: throw new StoreException(string.Join(" ", (await response.Content.ReadFromJsonAsync<string[]>(Rules.Json))!));
             }
             response.EnsureSuccessStatusCode();
             return (await response.Content.ReadFromJsonAsync<T>(Rules.Json))!;

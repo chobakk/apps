@@ -3,13 +3,32 @@ using System.Threading.RateLimiting;
 using ContractorApp.Core;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddSingleton<IReportStore>(new SampleStore(DateOnly.FromDateTime(DateTime.Today)));
+// Set on the server only: environment variable ConnectionStrings__Database. Without it the API serves sample data to demo / demo.
+var database = builder.Configuration.GetConnectionString("Database");
+if (database == null)
+{
+    if (!builder.Environment.IsDevelopment()) throw new InvalidOperationException("ConnectionStrings__Database is not set.");
+    builder.Services.AddSingleton<IReportStore>(new SampleStore(DateOnly.FromDateTime(DateTime.Today)));
+}
+else
+{
+    builder.Services.AddHttpContextAccessor();
+    builder.Services.AddScoped<IReportStore>(services =>
+    {
+        var user = services.GetRequiredService<IHttpContextAccessor>().HttpContext!.User;
+        return new SqlStore(database, user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "", user.IsInRole("office"));
+    });
+}
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.RespectNullableAnnotations = Rules.Json.RespectNullableAnnotations);
 builder.Services.AddAuthentication(BearerTokenDefaults.AuthenticationScheme).AddBearerToken(o => o.BearerTokenExpiration = TimeSpan.FromHours(12));
-builder.Services.AddAuthorization(o => o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+builder.Services.AddAuthorization(o =>
+{
+    o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+    o.AddPolicy("office", p => p.RequireRole("office"));
+});
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -17,20 +36,37 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
 });
 
-// shortcut: one made-up user (demo / demo), read Tbl_AppUsers instead when the SQL Server store is added.
-var hasher = new PasswordHasher<string>();
-var users = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["demo"] = hasher.HashPassword("", "demo") };
-var nobody = hasher.HashPassword("", Guid.NewGuid().ToString());
-
 var app = builder.Build();
+app.Use(async (http, next) =>
+{
+    try { await next(http); }
+    catch (ConflictException) { http.Response.StatusCode = StatusCodes.Status409Conflict; }
+    catch (StoreException e)
+    {
+        app.Logger.LogWarning(e, "Refused {Method} {Path}", http.Request.Method, http.Request.Path);
+        await Results.BadRequest(new[] { e.Message }).ExecuteAsync(http);
+    }
+});
 app.UseRateLimiter();
 
-app.MapPost("/api/login", (Login login) =>
+app.MapPost("/api/login", async (Login login) =>
 {
-    // An unknown user costs the same time as a wrong password, so names cannot be guessed from the delay.
-    var hash = users.GetValueOrDefault(login.UserId, nobody);
-    if (hasher.VerifyHashedPassword("", hash, login.Password) == PasswordVerificationResult.Failed) return Results.Unauthorized();
-    var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, login.UserId)], BearerTokenDefaults.AuthenticationScheme);
+    bool office;
+    if (database == null)
+    {
+        if (login is not { UserId: "demo", Password: "demo" }) return Results.Unauthorized();
+        office = true;
+    }
+    else
+    {
+        // Passwords brought over from the old system can be shorter; those work in the office only, not from the internet.
+        if (login.UserId.Trim() == "" || login.Password.Length < 8) return Results.Unauthorized();
+        // SQL Server checks the password. Not pooled: a pooled connection would still open after the user was blocked.
+        var asUser = new SqlConnectionStringBuilder(database) { IntegratedSecurity = false, UserID = login.UserId, Password = login.Password, Pooling = false };
+        if (await SqlStore.Login(asUser.ConnectionString, login.UserId, allowAdmin: false) is not { } store) return Results.Unauthorized();
+        office = store.Office;
+    }
+    var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, login.UserId), new(ClaimTypes.Role, office ? "office" : "contractor")], BearerTokenDefaults.AuthenticationScheme);
     return Results.SignIn(new ClaimsPrincipal(identity));
 }).AllowAnonymous().RequireRateLimiting("login");
 
@@ -41,8 +77,21 @@ app.MapPut("/api/reports/{date}", async (DateOnly date, DailyReport report, IRep
 {
     if (report.ReportDate != date) return Results.BadRequest(new[] { "تاریخ گزارش با نشانی درخواست یکی نیست." });
     if (Rules.Validate(report) is { Count: > 0 } errors) return Results.BadRequest(errors);
-    try { return Results.Ok(await store.Save(report)); }
-    catch (ConflictException) { return Results.Conflict(); }
+    return Results.Ok(await store.Save(report));
+});
+
+var tables = app.MapGroup("/api/tables/{table}").RequireAuthorization("office").AddEndpointFilter((call, next) =>
+{
+    Registers.Find((string)call.HttpContext.Request.RouteValues["table"]!); // refuses any table that is not a register
+    return next(call);
+});
+tables.MapGet("", (string table, string? search, int? skip, IReportStore store) => store.GetRows(table, search ?? "", skip ?? 0));
+tables.MapGet("/choices", (string table, IReportStore store) => store.GetChoices(table));
+tables.MapPost("", async (string table, List<RowChange> changes, IReportStore store) =>
+{
+    if (Registers.Validate(Registers.Find(table), changes) is { Count: > 0 } errors) return Results.BadRequest(errors);
+    await store.SaveRows(table, changes);
+    return Results.Ok(true);
 });
 
 app.Run();

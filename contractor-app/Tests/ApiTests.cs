@@ -24,6 +24,7 @@ public class ApiTests
     [InlineData("/api/lookups")]
     [InlineData(Day)]
     [InlineData("/api/reports?from=2026-01-01&to=2026-02-01")]
+    [InlineData("/api/tables/Tbl_Kala")]
     public async Task Everything_but_login_needs_a_token(string url) =>
         Assert.Equal(HttpStatusCode.Unauthorized, (await Anonymous().GetAsync(url)).StatusCode);
 
@@ -57,6 +58,21 @@ public class ApiTests
         Assert.Equal((1, "DR-9"), (saved.Version, saved.ReportNo));
         var days = await http.GetFromJsonAsync<List<DaySummary>>("/api/reports?from=2090-01-01&to=2090-01-01", Rules.Json);
         Assert.Equal(new DaySummary(new(2090, 1, 1), "DR-9", 2), Assert.Single(days!));
+    }
+
+    [Fact]
+    public async Task Register_rows_are_saved_checked_and_guarded()
+    {
+        var http = await LoggedIn();
+        const string url = "/api/tables/Tbl_Contractor";
+        Task<HttpResponseMessage> Post(params RowChange[] changes) => http.PostAsJsonAsync(url, changes);
+
+        Assert.Equal(HttpStatusCode.OK, (await Post(new RowChange(0, "", ["Test one", "Civil", ""]))).StatusCode);
+        var row = Assert.Single((await http.GetFromJsonAsync<RowPage>(url + "?search=test%20one", Rules.Json))!.Rows);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(new RowChange(row.Id, row.Version, [new string('x', 51), "", ""]))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Post(new RowChange(row.Id, row.Version, ["Test two", "", ""]))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(new RowChange(row.Id, row.Version, null))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync("/api/tables/Tbl_Users")).StatusCode);
     }
 
     [Theory]

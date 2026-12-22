@@ -1,12 +1,8 @@
-using System.Text.Json;
-
 namespace ContractorApp.Core;
 
-// shortcut: made-up data kept in memory and lost on exit, replace with the SQL Server store when the API runs next to the database.
-public class SampleStore : IReportStore
+/// <summary>Made-up data for a look around, kept in memory and lost on exit.</summary>
+public class SampleStore : LocalStore
 {
-    readonly Dictionary<DateOnly, string> _reports = [];
-
     static readonly Lookups Lists = new(
         [
             new(1, "سرپرست کارگاه", "مدیریت", false), new(2, "مهندس اجرا", "فنی", false), new(3, "نقشه‌بردار", "فنی", false),
@@ -21,46 +17,31 @@ public class SampleStore : IReportStore
             new(9, "ژنراتور", "عمومی"),
         ],
         ["واحد ۱۰۰", "واحد ۲۰۰", "واحد ۳۰۰", "ساختمان اداری"],
-        ["متر مکعب", "متر مربع", "کیلوگرم", "تن", "عدد", "متر طول"]);
+        ["متر مکعب", "متر مربع", "کیلوگرم", "تن", "عدد", "متر طول"]) { Office = true };
 
     public SampleStore(DateOnly today)
     {
+        Lookups = Lists;
         for (var back = 0; back < 60; back++)
             if (today.AddDays(-back) is { DayOfWeek: not DayOfWeek.Friday } date)
                 Put(Sample(date, back));
+        Rows("Tbl_Kala", ["Rebar", "میلگرد ۱۶", "RB-16", "16", "کیلوگرم", "آرماتور"], ["Cement", "سیمان تیپ ۲", "CM-02", "", "تن", "مصالح"], ["Anchor bolt", "انکر بولت M24", "AB-24", "M24", "عدد", "پیچ و مهره"], ["Steel plate", "ورق ۱۰ میل", "PL-10", "10", "کیلوگرم", "فلزات"]);
+        Rows("Tbl_WareHouseInput", [Day(9), "1", "24500", "BL-1021", "تامین‌کننده نمونه"], [Day(6), "2", "120", "BL-1034", "تامین‌کننده نمونه"], [Day(4), "3", "480", "BL-1040"], [Day(1), "1", "18200", "BL-1052"]);
+        Rows("Tbl_Borrow", [Day(3), "MIV-88", "1", "9000", "8500", "پیمانکار نمونه ۱"], [Day(2), "MIV-89", "3", "48", "48", "پیمانکار نمونه ۲"]);
+        Rows("Stock", ["میلگرد ۱۶", "16", "کیلوگرم", "42700", "8500", "0", "34200"], ["سیمان تیپ ۲", "", "تن", "120", "0", "0", "120"], ["انکر بولت M24", "M24", "عدد", "480", "48", "0", "432"], ["ورق ۱۰ میل", "10", "کیلوگرم", "0", "0", "0", "0"]);
+        Rows("Tbl_InvoiceInformation", ["01", "کارهای سیویل واحد ۱۰۰", Day(60), Day(95), Day(65), "CN-101", "125000000000"], ["02", "کارهای سیویل واحد ۱۰۰", Day(30), Day(64), Day(35), "CN-101", "125000000000"]);
+        Rows("Tbl_InvoiceDesc", ["1-1-1", "تخریب بتن مسلح", "تخریب بتن مسلح و غیرمسلح در هر عمق", "فصل اول: تخریب", "1-1"], ["1-2-1", "خاکبرداری ماشینی", "خاکبرداری ماشینی در هر نوع زمین", "فصل دوم: عملیات خاکی", "1-2"]);
+        Rows("Tbl_InvoiceCivilBOQ", ["0017", Day(12), "00", "100", "F-101", "فونداسیون", "2", "128.5"], ["0018", Day(5), "00", "200", "P-210", "پدستال", "2", "46.2"]);
+        Rows("Tbl_Contractor", ["پیمانکار نمونه ۱", "سیویل"], ["پیمانکار نمونه ۲", "پایپینگ"]);
+        Rows("Tbl_Line", ["CWR-100-001-A1-10-NP", "100", "UG", "A1", "B0"], ["CWS-100-002-A1-8-NP", "100", "UG", "A1", "B0"]);
+        Rows("Tbl_Sheet", ["1", "1", "1"], ["2", "1", "1"]);
+        Rows("Tbl_DCC", ["CIV-100-DWG-001", "پلان فونداسیون محور A تا D", "02", "IFC", "نقشه", "100", "سیویل"], ["PIP-100-ISO-014", "ایزومتریک خط آب خنک‌کن", "01", "IFC", "نقشه", "100", "پایپینگ"]);
+
+        string Day(int back) => $"{today.AddDays(-back):yyyy-MM-dd}";
     }
 
-    public Task<Lookups> GetLookups() => Task.FromResult(Lists);
-
-    public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to)
-    {
-        lock (_reports)
-            return Task.FromResult(_reports.Where(r => r.Key >= from && r.Key <= to)
-                .Select(r => JsonSerializer.Deserialize<DailyReport>(r.Value, Rules.Json)!)
-                .Select(r => new DaySummary(r.ReportDate, r.ReportNo, r.ManPower.Sum(m => m.Present()))).ToList());
-    }
-
-    public Task<DailyReport> Get(DateOnly date)
-    {
-        lock (_reports)
-            return Task.FromResult(_reports.TryGetValue(date, out var json)
-                ? JsonSerializer.Deserialize<DailyReport>(json, Rules.Json)!
-                : new DailyReport { ReportDate = date });
-    }
-
-    public Task<int> Save(DailyReport report)
-    {
-        lock (_reports)
-        {
-            if (Get(report.ReportDate).Result.Version != report.Version) return Task.FromException<int>(new ConflictException());
-            var copy = JsonSerializer.Deserialize<DailyReport>(JsonSerializer.Serialize(report, Rules.Json), Rules.Json)!;
-            copy.Version++;
-            Put(copy);
-            return Task.FromResult(copy.Version);
-        }
-    }
-
-    void Put(DailyReport r) => _reports[r.ReportDate] = JsonSerializer.Serialize(r, Rules.Json);
+    void Rows(string table, params string[][] rows) => SaveRows(table, rows
+        .Select(r => new RowChange(0, "", [.. r, .. Enumerable.Repeat("", Registers.Find(table).Columns.Length - r.Length)])).ToList());
 
     static DailyReport Sample(DateOnly date, int back) => new()
     {
@@ -70,11 +51,11 @@ public class SampleStore : IReportStore
         Weather = new() { SiteStatus = back % 3 == 1 ? "ابری" : "آفتابی", WorkShift = "روز", TempMin = 4 + back % 3, TempMax = 15 + back % 4 },
         Narratives =
         [
-            new() { Unit = "واحد ۱۰۰", Activity = "قالب‌بندی", Description = "قالب‌بندی فونداسیون محور A تا C", Tag = "F-101", Eleman = "فونداسیون", Axis = "A-C", Uom = "متر مربع", Qty = 85 - back % 9 * 4, SubContractor = "پیمانکار نمونه ۱" },
-            new() { Unit = "واحد ۱۰۰", Activity = "آرماتوربندی", Description = "بستن آرماتور شبکه پایین", Tag = "F-102", Eleman = "فونداسیون", Axis = "C", Uom = "تن", Qty = 4.5m, SubContractor = "پیمانکار نمونه ۱" },
-            new() { Unit = "واحد ۲۰۰", Activity = "بتن‌ریزی", Description = "بتن‌ریزی پدستال‌ها همراه با ویبره", Tag = "P-210", Eleman = "پدستال", Axis = "1-4", Uom = "متر مکعب", Qty = 32 + back % 5, SubContractor = "پیمانکار نمونه ۲" },
-            new() { Unit = "واحد ۲۰۰", Activity = "نصب انکر بولت", Description = "نصب و تراز شابلون ردیف شرقی", Tag = "AB-24", Eleman = "پدستال", Axis = "5", Uom = "عدد", Qty = 24, SubContractor = "پیمانکار نمونه ۲" },
-            new() { Unit = "واحد ۳۰۰", Activity = "نصب ستون فلزی", Description = "نصب ستون دهانه اول و دوم", Tag = "C-301", Eleman = "ستون", Axis = "1-2", Uom = "عدد", Qty = 2, SubContractor = "پیمانکار نمونه ۳" },
+            new() { Caption = "ادامه", Unit = "واحد ۱۰۰", Activity = "قالب‌بندی", Description = "قالب‌بندی فونداسیون محور A تا C", Tag = "F-101", Eleman = "فونداسیون", Axis = "A-C", Uom = "متر مربع", Qty = 85 - back % 9 * 4, SubContractor = "پیمانکار نمونه ۱" },
+            new() { Caption = "ادامه", Unit = "واحد ۱۰۰", Activity = "آرماتوربندی", Description = "بستن آرماتور شبکه پایین", Tag = "F-102", Eleman = "فونداسیون", Axis = "C", Uom = "تن", Qty = 4.5m, SubContractor = "پیمانکار نمونه ۱" },
+            new() { Caption = "ادامه", Unit = "واحد ۲۰۰", Activity = "بتن‌ریزی", Description = "بتن‌ریزی پدستال‌ها همراه با ویبره", Tag = "P-210", Eleman = "پدستال", Axis = "1-4", Uom = "متر مکعب", Qty = 32 + back % 5, SubContractor = "پیمانکار نمونه ۲" },
+            new() { Caption = "ادامه", Unit = "واحد ۲۰۰", Activity = "نصب انکر بولت", Description = "نصب و تراز شابلون ردیف شرقی", Tag = "AB-24", Eleman = "پدستال", Axis = "5", Uom = "عدد", Qty = 24, SubContractor = "پیمانکار نمونه ۲" },
+            new() { Caption = "ادامه", Unit = "واحد ۳۰۰", Activity = "نصب ستون فلزی", Description = "نصب ستون دهانه اول و دوم", Tag = "C-301", Eleman = "ستون", Axis = "1-2", Uom = "عدد", Qty = 2, SubContractor = "پیمانکار نمونه ۳" },
         ],
         ManPower =
         [

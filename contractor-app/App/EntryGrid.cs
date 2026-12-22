@@ -22,18 +22,22 @@ record Column<T>(string Header, int Weight, Func<T, string> Get, Func<T, string,
 /// <summary>Spreadsheet-like table over a list of rows. With totals, the last row is a read-only sum.</summary>
 class EntryGrid : DataGridView
 {
+    /// <summary>Longer choice lists open in a window with a search box.</summary>
+    const int Listed = 100;
+
     public event Action? Edited;
     public event Action<string>? Rejected;
 
     public static EntryGrid For<T>(List<T> rows, params Column<T>[] columns)
     {
         var grid = new EntryGrid();
-        foreach (var c in columns)
+        // Values already in the data stay selectable even when the lookup no longer lists them.
+        var choices = columns.Select(c => c.Choices?.Prepend("").Concat(rows.Select(c.Get)).Distinct().ToList()).ToList();
+        foreach (var (i, c) in columns.Index())
         {
-            DataGridViewColumn column = c.Choices == null ? new DataGridViewTextBoxColumn { MaxInputLength = 500 } : new DataGridViewComboBoxColumn
+            DataGridViewColumn column = choices[i] is not { Count: <= Listed } ? new DataGridViewTextBoxColumn { MaxInputLength = 500 } : new DataGridViewComboBoxColumn
             {
-                // Values already in the data stay selectable even when the lookup no longer lists them.
-                DataSource = c.Choices.Prepend("").Concat(rows.Select(c.Get)).Distinct().ToList(),
+                DataSource = choices[i],
                 FlatStyle = FlatStyle.Flat,
                 DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing,
             };
@@ -41,6 +45,17 @@ class EntryGrid : DataGridView
             if (c.Number) column.HeaderCell.Style.Alignment = column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.Columns.Add(column);
         }
+
+        var typed = "";
+        grid.KeyPress += (_, e) => typed = char.IsControl(e.KeyChar) ? "" : $"{e.KeyChar}";
+        grid.CellBeginEdit += (_, e) =>
+        {
+            if (choices[e.ColumnIndex] is not { Count: > Listed } list) return;
+            (e.Cancel, typed) = (true, "");
+            var (cell, header) = (grid[e.ColumnIndex, e.RowIndex], columns[e.ColumnIndex].Header);
+            // The letter that started the edit arrives after this event.
+            grid.BeginInvoke(() => { if (PickForm.Ask(grid, header, list, $"{cell.Value}", typed) is { } picked) cell.Value = picked; });
+        };
 
         var totals = columns.Any(c => c.Total != null);
         grid.CellValueNeeded += (_, e) => e.Value = e.RowIndex < rows.Count ? columns[e.ColumnIndex].Get(rows[e.RowIndex])
@@ -115,7 +130,7 @@ class DayList : EntryGrid
         DefaultCellStyle = Style(Chrome, Ink, Pick);
         ColumnHeadersDefaultCellStyle = Style(Chrome, Mute, Chrome);
         ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
-        foreach (var (header, weight) in new[] { ("روز", 23), ("", 31), ("شماره", 25), ("نفرات", 21) })
+        foreach (var (header, weight) in new[] { ("روز", 20), ("", 27), ("شماره", 34), ("نفرات", 19) })
             Columns.Add(new DataGridViewTextBoxColumn { HeaderText = header, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable });
         CellValueNeeded += (_, e) =>
         {
