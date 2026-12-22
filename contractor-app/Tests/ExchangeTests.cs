@@ -42,7 +42,7 @@ public class ExchangeTests : IDisposable
             Saves++;
             return Down == null ? inner.Save(report) : throw Down;
         }
-        public Task<RowPage> GetRows(string table, string search, int skip) => throw new NotSupportedException();
+        public Task<RowPage> GetRows(string table, string search, int skip, string sort = "") => throw new NotSupportedException();
         public Task<List<Choice>> GetChoices(string table) => throw new NotSupportedException();
         public Task SaveRows(string table, List<RowChange> changes) => throw new NotSupportedException();
     }

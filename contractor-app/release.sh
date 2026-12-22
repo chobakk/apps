@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ ${1:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Usage: $0 1.2.0" >&2; exit 1; }
+grep -q "^$1 " App/changelog.txt || { echo "App/changelog.txt has no heading for $1." >&2; exit 1; }
 repository=$(sed -n 's/.*Repository = "\(.*\)";/\1/p' Core/Updates.cs)
 # Without the channel, download and upload look for files of the system this script runs on.
 vpk() { dotnet tool exec --yes "vpk@$(sed -n 's/.*"Velopack" Version="\(.*\)".*/\1/p' App/App.csproj)" -- '[win]' "$@" --channel win; }

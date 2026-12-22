@@ -21,6 +21,8 @@
     <PackageReference Include="Velopack" Version="1.2.161" />
     <ProjectReference Include="../Core/Core.csproj" />
     <EmbeddedResource Include="app.ico" />
+    <!-- What people read in the about window; release.sh wants a heading for every version. -->
+    <EmbeddedResource Include="changelog.txt" />
     <Content Include="Fonts/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

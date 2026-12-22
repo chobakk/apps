@@ -17,6 +17,8 @@ public record Register(string Module, string Title, string Name, string Id, Col[
     public bool ReadOnly => Source != null;
     /// <summary>Contractors see and edit their own rows of these.</summary>
     public bool Open => Owner != null && Module != Registers.Base;
+    /// <summary>The column a sort names, null for none. Only the columns listed here ever reach the query.</summary>
+    public Col? SortColumn(string sort) => sort == "" ? null : Array.Find(Columns, c => c.Name == sort.TrimStart('-')) ?? throw new StoreException("این ستون وجود ندارد.");
     public int OwnerIndex => Array.FindIndex(Columns, c => c.Name == Owner);
 }
 

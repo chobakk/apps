@@ -128,7 +128,7 @@ var tables = app.MapGroup("/api/tables/{table}").AddEndpointFilter((call, next) 
     Registers.Find((string)call.HttpContext.Request.RouteValues["table"]!); // refuses any table that is not a register
     return next(call);
 });
-tables.MapGet("", (string table, string? search, int? skip, IReportStore store) => store.GetRows(table, search ?? "", skip ?? 0));
+tables.MapGet("", (string table, string? search, int? skip, string? sort, IReportStore store) => store.GetRows(table, search ?? "", skip ?? 0, sort ?? ""));
 tables.MapGet("/choices", (string table, IReportStore store) => store.GetChoices(table));
 tables.MapPost("", async (string table, List<RowChange> changes, IReportStore store) =>
 {
