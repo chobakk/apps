@@ -40,6 +40,9 @@ partial class RegisterPage : Panel, IShortcuts
     /// <summary>The first load of the rows.</summary>
     public Task Loaded { get; private set; } = Task.CompletedTask;
 
+    /// <summary>Changed since it was read, even if only by an empty new row.</summary>
+    public bool Touched => _history.CanUndo;
+
     /// <summary>A list nobody edits, or a user who may only look at it.</summary>
     bool Locked => _register.ReadOnly || Access.Level(_lookups.Rights, _register.Module) < 2;
 
@@ -81,23 +84,36 @@ partial class RegisterPage : Panel, IShortcuts
 
     // ---- data ----
 
-    async Task LoadRows()
+    /// <summary>Reads the rows on screen again without holding the user up. What they did meanwhile wins.</summary>
+    public Task Reread() => _loading || _saving || Touched ? Task.CompletedTask : LoadRows(true);
+
+    async Task LoadRows(bool quiet = false)
     {
         var (load, register) = (++_load, _register);
-        (_dirty, _loading, _progress.Visible, _table.Enabled) = (false, true, true, false);
-        ShowMessage("");
-        UpdateState();
+        bool Stale() => load != _load || quiet && (Touched || _saving || _grid.IsCurrentCellDirty);
+        if (!quiet)
+        {
+            (_dirty, _loading, _progress.Visible, _table.Enabled) = (false, true, true, false);
+            ShowMessage("");
+            UpdateState();
+        }
         try
         {
-            var labels = _labels ?? await GetLabels(register);
+            var labels = quiet ? null : _labels;
+            labels ??= await GetLabels(register);
             var page = await _store.GetRows(register.Name, _search, _skip, _sort);
-            if (load != _load) return;
+            if (Stale()) return;
+            if (quiet)
+            {
+                if (!_message.Visible && page.Total == _total && Same(page.Rows, _lines.Select(l => l.Stored)) && Same(labels, _labels)) return;
+                ShowMessage("");
+            }
             _labels = labels;
             (_lines, _total) = (page.Rows.Select(r => new Line(r, [.. r.Values])).ToList(), page.Total);
         }
         catch (StoreException e)
         {
-            if (load != _load) return;
+            if (Stale()) return;
             (_lines, _total) = ([], 0);
             ShowMessage(e.Message);
         }
@@ -111,7 +127,9 @@ partial class RegisterPage : Panel, IShortcuts
         (_loading, _progress.Visible, _table.Enabled) = (false, false, true);
         _removed.Clear();
         _history = new(Snap());
+        if (quiet) Redraw(_table, false);
         ShowRows();
+        if (quiet) Redraw(_table, true);
     }
 
     async Task<Dictionary<string, Dictionary<string, string>>> GetLabels(Register register)

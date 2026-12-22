@@ -17,9 +17,9 @@ class MainForm : Form
     DailyReport _report;
     List<DaySummary> _days = [];
     DateOnly _lastDay;
-    bool _still, _dirty, _busy, _refused;
-    int _tab;
-    History<DailyReport> _history = null!;
+    bool _still, _dirty, _busy, _refused, _opened;
+    int _tab, _preload;
+    History<DailyReport> _history = new(new());
 
     Panel _main = null!, _entry = null!;
     Label _message = null!, _range = null!;
@@ -32,7 +32,9 @@ class MainForm : Form
     Form _calendar = null!;
     EntryGrid? _grid;
     string _module = Daily;
-    RegisterPage? _page;
+    /// <summary>The pages made so far, by module. One is in sight, the others wait hidden.</summary>
+    readonly Dictionary<string, Control> _pages = [];
+    RegisterPage? _page => _pages.GetValueOrDefault(_module) as RegisterPage;
     Control _side = null!, _host = null!;
 
     public bool SignedOut { get; private set; }
@@ -86,7 +88,7 @@ class MainForm : Form
         // In a text box undo belongs to its own text.
         if (keys is (Keys.Control | Keys.Z or Keys.Control | Keys.Y) && ActiveControl is TextBoxBase) return base.ProcessCmdKey(ref msg, keys);
         if (keys == Keys.F1) About();
-        else if (_busy || !(_host.Controls.OfType<IShortcuts>().FirstOrDefault()?.Shortcut(keys) ?? (_module == Daily && Shortcut(keys)))) return base.ProcessCmdKey(ref msg, keys);
+        else if (_busy || !((_pages.GetValueOrDefault(_module) as IShortcuts)?.Shortcut(keys) ?? (_module == Daily && Shortcut(keys)))) return base.ProcessCmdKey(ref msg, keys);
         return true;
     }
 
@@ -143,16 +145,40 @@ class MainForm : Form
             if (_days.Count == 0) await LoadDays();
             var report = await _store.Get(date);
             FillLines(report);
-            (_report, _dirty, _history) = (report, false, new(Rules.Copy(report)));
-            ShowReport();
+            Opened(report);
         });
         // After a failed load the list must point at the report that is still on screen.
         _list.Select(_report.ReportDate);
+        _ = Preload();
+    }
+
+    void Opened(DailyReport report)
+    {
+        (_report, _dirty, _opened, _history) = (report, false, true, new(Rules.Copy(report)));
+        ShowReport();
+    }
+
+    /// <summary>Reads the day on screen again without holding the user up. What they did meanwhile wins.</summary>
+    async Task RefreshDay()
+    {
+        var shown = _report;
+        bool Stale() => IsDisposed || _report != shown || _dirty || _busy || _grid?.IsCurrentCellDirty == true;
+        try
+        {
+            if (_days.Count == 0) await LoadDays();
+            var report = await _store.Get(shown.ReportDate);
+            FillLines(report);
+            if (Stale() || _opened && Same(report, shown)) return;
+            Opened(report);
+        }
+        catch (StoreException e) { if (!Stale()) ShowMessage(e.Message); }
     }
 
     async Task LoadLookups()
     {
         _lookups = await _store.GetLookups();
+        // The lists were made with the old names and rights.
+        foreach (var module in _pages.Keys.Where(m => m != Daily).ToList()) Drop(module);
         ShowSide();
     }
 
@@ -205,8 +231,7 @@ class MainForm : Form
         {
             var saved = await _store.Save(report);
             FillLines(saved);
-            (_report, _dirty, _history) = (saved, false, new(Rules.Copy(saved)));
-            ShowReport();
+            Opened(saved);
             // Kept local: a failed refresh of the list must not look like a failed save.
             _days.RemoveAll(d => d.ReportDate == report.ReportDate);
             _days.Add(new DaySummary(report.ReportDate, report.ReportNo, report.ManPower.Sum(m => m.Present())));
@@ -245,14 +270,19 @@ class MainForm : Form
             ShowSide();
             return;
         }
-        (_module, _dirty) = (module, false);
         Redraw(_host, false);
         _still = true;
+        // Unsaved changes were given up, and a printout is made anew each time.
+        if (_module == Daily && _dirty) (_report, _dirty, _opened, _history) = (new() { ReportDate = _report.ReportDate }, false, false, new(new()));
+        else if (_page is { Touched: true } || _module == Printouts) Drop(_module);
+        _module = module;
+        // Loaded before: shown at once and read again behind it.
+        var ready = module == Daily ? _opened : _page?.Loaded.IsCompleted == true;
         var load = Task.CompletedTask;
         try
         {
             ShowPage();
-            load = module == Daily ? Open(_report.ReportDate) : _page?.Loaded ?? load;
+            if (!ready) load = module == Daily ? Open(_report.ReportDate) : _page?.Loaded ?? load;
             await Briefly(load);
         }
         finally
@@ -264,7 +294,29 @@ class MainForm : Form
                 Redraw(_host, true);
             }
         }
-        if (module == Daily) await load;
+        if (ready) load = module == Daily ? RefreshDay() : _page?.Reread() ?? load;
+        _ = Preload();
+        await load;
+    }
+
+    /// <summary>Makes and loads the pages not opened yet, behind the one in sight, so that the menu shows them at once.</summary>
+    async Task Preload()
+    {
+        var run = ++_preload;
+        await InSight;
+        foreach (var module in Modules.ToList())
+        {
+            if (run != _preload || IsDisposed) return;
+            if (_pages.ContainsKey(module) && (module != Daily || _opened)) continue;
+            var page = PageOf(module);
+            await (module == Daily ? RefreshDay() : (page as RegisterPage)?.Loaded ?? Task.CompletedTask);
+            if (!page.IsDisposed) page.Visible = module == _module;
+        }
+    }
+
+    void Drop(string module)
+    {
+        if (_pages.Remove(module, out var page)) page.Dispose();
     }
 
     /// <summary>The page and the side bar cover the window. While the old page stands still, the window's own colour would wipe it out.</summary>
@@ -336,6 +388,7 @@ class MainForm : Form
     {
         SuspendLayout();
         foreach (var old in Controls.Cast<Control>().ToList()) old.Dispose();
+        _pages.Clear();
         (BackColor, ForeColor, FormCaptionBackColor) = (Chrome, Ink, Nav);
         FormCaptionTextColor = NavInk;
         // Docking runs from the last added control to the first, so the filling one goes in first.
@@ -345,20 +398,38 @@ class MainForm : Form
         ResumeLayout(true);
     }
 
-    /// <summary>Builds the chosen module next to the side bar.</summary>
+    /// <summary>Puts the chosen module next to the side bar.</summary>
     void ShowPage()
     {
-        foreach (var old in _host.Controls.Cast<Control>().ToList()) old.Dispose();
-        _calendar?.Dispose();
-        _page = null;
-        if (_module == Daily)
+        var page = PageOf(_module);
+        page.Visible = true;
+        foreach (var other in _pages.Values.Where(p => p != page))
         {
-            _host.Controls.Add(_main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), S(14), S(24), S(20)) });
+            // Else the focus would move on by itself, and a menu button that gets it opens its page.
+            if (other.ContainsFocus) ActiveControl = null;
+            other.Visible = false;
+        }
+    }
+
+    Control PageOf(string module)
+    {
+        if (_pages.TryGetValue(module, out var page)) return page;
+        _pages[module] = page = module switch
+        {
+            Daily => _main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), S(14), S(24), S(20)) },
+            "" => new Label { Text = "هنوز هیچ بخشی از برنامه برای شما باز نشده است. از مدیر برنامه بخواهید.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute },
+            Printouts => new ReportsPage(_store, _lookups),
+            _ => new RegisterPage(_store, module, _lookups),
+        };
+        // The last one added lies under the others.
+        _host.Controls.Add(page);
+        if (module == Daily)
+        {
+            _calendar?.Dispose();
             Calendar();
             ShowReport();
         }
-        else if (_module == "") _host.Controls.Add(new Label { Text = "هنوز هیچ بخشی از برنامه برای شما باز نشده است. از مدیر برنامه بخواهید.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
-        else _host.Controls.Add(_module == Printouts ? new ReportsPage(_store, _lookups) : _page = new RegisterPage(_store, _module, _lookups));
+        return page;
     }
 
     void ShowSide()
@@ -369,7 +440,9 @@ class MainForm : Form
 
     void ShowReport()
     {
-        Redraw(_main, false);
+        // Windows would show a hidden page when its drawing is turned on again.
+        var visible = _main.Visible;
+        if (visible) Redraw(_main, false);
         _main.SuspendLayout();
         foreach (var old in _main.Controls.Cast<Control>().ToList()) old.Dispose();
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(4), S(2), S(12)) };
@@ -389,7 +462,7 @@ class MainForm : Form
         UpdateFigures();
         FillDays();
         _main.ResumeLayout(true);
-        Redraw(_main, true);
+        if (visible) Redraw(_main, true);
     }
 
     Control SideBar()
@@ -453,6 +526,7 @@ class MainForm : Form
         Settings.Current.Save();
         Render();
         _main.Enabled = !_busy;
+        _ = Preload();
     }
 
     // ---- the day ----

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace ContractorApp.App;
 
@@ -98,6 +99,9 @@ static class Ui
         panel.Resize += (_, _) => panel.Invalidate();
         return panel;
     }
+
+    /// <summary>True when both hold the same data.</summary>
+    public static bool Same<T>(T a, T b) => JsonSerializer.Serialize(a) == JsonSerializer.Serialize(b);
 
     [DllImport("user32.dll")]
     static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
