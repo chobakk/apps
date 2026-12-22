@@ -10,14 +10,20 @@ public record TableCount(string Title, int Added, int Updated, int Deleted, List
 /// <summary>What an import will do, or has done. Notes are messages for the administrator, such as logins that were not made.</summary>
 public record ImportResult(bool Creates, DateTime BackupDate, List<TableCount> Tables, List<string> Notes);
 
-public record Person(string Id, string Name, bool Office, bool Active, string Contractor);
+public record Person(string Id, string Name, bool Office, bool Active, string Contractor)
+{
+    /// <summary>Null for the many who may do everything.</summary>
+    public Grant? Grant { get; init; }
+    public DateTime? LastSignIn { get; init; }
+}
 
 /// <summary>
 /// Brings the new database, named in the connection string, up to date from a backup of the old one. For SQL Server administrators only.
 /// Or, with UseInPlace, lets the app work on the live old database itself, next to the old program.
 /// The backup is restored once, beside the target, by Preview; Apply uses that copy and drops it. Dispose drops a copy that was never applied.
+/// adminHash is the first password of the administrator, as SQL Server stores it; without one no administrator is made.
 /// </summary>
-public class OldSystem(string connectionString) : IAsyncDisposable
+public partial class OldSystem(string connectionString, string? adminHash = null) : IAsyncDisposable
 {
     // Rows made in the new app get ids from here on, so they never collide with ids of the old system.
     const int FirstNewId = 10_000_000;
@@ -96,6 +102,7 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             foreach (var u in await Users(c, _target))
                 if (string.IsNullOrEmpty(u.Password)) notes.Add($"کاربر «{u.Id}» در سامانه قبلی رمز ندارد، پس نام کاربری برایش ساخته نشد.");
                 else await AddLogin(c, u, notes);
+            await EnsureAdmin(c);
             await Exec(c, "COMMIT");
             return notes;
         }
@@ -147,6 +154,7 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             foreach (var t in tables) await Merge(c, t);
         }
         result = result with { Notes = await AddUsers(c, users) };
+        await EnsureAdmin(c);
         await Exec(c, "INSERT dbo.App_ImportLog (ByUser, FileName, BackupDate, Summary) VALUES (ORIGINAL_LOGIN(), @file, @date, @summary)",
             ("@file", _file), ("@date", result.BackupDate), ("@summary", JsonSerializer.Serialize(result, LogJson)));
         await Exec(c, "COMMIT");
@@ -155,81 +163,67 @@ public class OldSystem(string connectionString) : IAsyncDisposable
         return result;
     });
 
-    /// <summary>Makes a login for the new database, or sets a new password and role for one this tool made. Contractor is the name in Tbl_Contractor whose rows the person gets, null for the office.</summary>
-    public async Task SaveUser(string id, string password, string? contractor)
+    /// <summary>
+    /// Makes a login for the new database, or sets a new password and role for one this tool made; an empty password keeps the old one.
+    /// Contractor is the name in Tbl_Contractor whose rows the person gets, null for the office. No grant leaves the rights as they are.
+    /// </summary>
+    public Task SaveUser(string id, string password, string? contractor, Grant? grant = null) => Manage(async c =>
     {
         var office = contractor == null;
         id = id.Trim();
         if (id.Length is 0 or > 20) throw new StoreException("نام کاربری باید بین ۱ تا ۲۰ نویسه باشد.");
-        Passwords.Check(id, password);
-        try
+        if (Access.IsAdmin(id)) throw new StoreException("این نام برای مدیر برنامه است. نام دیگری انتخاب کنید.");
+        var owner = await Owner(c, id);
+        if (password != "" || owner == Account.Missing) Passwords.Check(id, password);
+        if (!office && await Scalar(c, "SELECT 1 FROM dbo.Tbl_Contractor WHERE LTRIM(RTRIM(ConName)) COLLATE Latin1_General_BIN2 = @name", ("@name", contractor!.Trim())) == null)
+            throw new StoreException("این نام در فهرست پیمانکاران نیست. آن را در «اطلاعات پایه» اضافه کنید یا درست همان‌طور که آنجاست بنویسید.");
+        var (role, other) = office ? (Office, Contractor) : (Contractor, Office);
+        switch (owner)
         {
-            await using var c = await Open();
-            if (!await TargetExists(c)) throw new StoreException($"پایگاه داده «{_target}» هنوز ساخته نشده است. ابتدا داده‌ها را از سامانه قبلی منتقل کنید.");
-            await c.ChangeDatabaseAsync(_target);
-            await Exec(c, "BEGIN TRANSACTION");
-            await Upgrade(c);
-            if (!office && await Scalar(c, "SELECT 1 FROM dbo.Tbl_Contractor WHERE LTRIM(RTRIM(ConName)) COLLATE Latin1_General_BIN2 = @name", ("@name", contractor!.Trim())) == null)
-                throw new StoreException("این نام در فهرست پیمانکاران نیست. آن را در «اطلاعات پایه» اضافه کنید یا درست همان‌طور که آنجاست بنویسید.");
-            var (role, other) = office ? (Office, Contractor) : (Contractor, Office);
-            switch (await Owner(c, id))
-            {
-                case Account.Foreign: throw new StoreException($"نام کاربری «{id}» از قبل روی سرور هست و متعلق به این سامانه نیست. نام دیگری انتخاب کنید.");
-                case Account.Missing: await CreateLogin(c, id, password, role); break;
-                default:
-                    await Exec(c, $"""
-                        ALTER LOGIN {Name(id)} WITH PASSWORD = {Text(password)};
-                        ALTER LOGIN {Name(id)} ENABLE;
-                        ALTER ROLE {role} ADD MEMBER {Name(id)};
-                        IF IS_ROLEMEMBER('{other}', {Text(id)}) = 1 ALTER ROLE {other} DROP MEMBER {Name(id)};
-                        """);
-                    break;
-            }
-            await Exec(c, "DELETE dbo.App_UserContractor WHERE UserID = @id", ("@id", id));
-            if (!office) await Exec(c, "INSERT dbo.App_UserContractor (UserID, Contractor) VALUES (@id, @name)", ("@id", id), ("@name", contractor!.Trim()));
-            await EndSessions(c, id);
-            await Exec(c, "COMMIT");
+            case Account.Foreign: throw new StoreException($"نام کاربری «{id}» از قبل روی سرور هست و متعلق به این سامانه نیست. نام دیگری انتخاب کنید.");
+            case Account.Missing: await CreateLogin(c, id, password, role); break;
+            default:
+                await Exec(c, $"""
+                    {(password == "" ? "" : $"ALTER LOGIN {Name(id)} WITH PASSWORD = {Text(password)}; ALTER LOGIN {Name(id)} ENABLE;")}
+                    ALTER ROLE {role} ADD MEMBER {Name(id)};
+                    IF IS_ROLEMEMBER('{other}', {Text(id)}) = 1 ALTER ROLE {other} DROP MEMBER {Name(id)};
+                    """);
+                break;
         }
-        catch (SqlException e) { throw Failed(e); }
-    }
+        await Exec(c, "DELETE dbo.App_UserContractor WHERE UserID = @id", ("@id", id));
+        if (!office) await Exec(c, "INSERT dbo.App_UserContractor (UserID, Contractor) VALUES (@id, @name)", ("@id", id), ("@name", contractor!.Trim()));
+        if (grant != null) await SetAccess(c, id, grant);
+        // Also without a grant: a login that was made again has lost its own refusals.
+        await Deny(c, id);
+        await EndSessions(c, id);
+        await Log(c, "کاربر", $"{id}: {(office ? "دفتر" : contractor!.Trim())}{(password == "" ? "" : "، رمز تازه")}{(grant == null ? "" : $"، {grant.Team ?? (grant.Rights == null ? "دسترسی کامل" : Say(grant.Rights))}")}");
+        return true;
+    });
 
     /// <summary>Everyone with a role in the new database.</summary>
-    public async Task<List<Person>> GetUsers()
-    {
-        try
+    public Task<List<Person>> GetUsers() => Manage(c => Query(c, $"""
+        SELECT u.name, ISNULL((SELECT TOP (1) p.UserName FROM dbo.Tbl_Users p WHERE p.UserID = u.name COLLATE DATABASE_DEFAULT), N''), CAST(MAX(IIF(r.name = N'{Office}', 1, 0)) AS bit), l.is_disabled,
+            ISNULL((SELECT x.Contractor FROM dbo.App_UserContractor x WHERE x.UserID = u.name COLLATE DATABASE_DEFAULT), N''),
+            (SELECT x.Team FROM dbo.App_UserAccess x WHERE x.UserID = u.name COLLATE DATABASE_DEFAULT), (SELECT x.Rights FROM dbo.App_UserAccess x WHERE x.UserID = u.name COLLATE DATABASE_DEFAULT),
+            (SELECT MAX(x.At) FROM dbo.App_Log x WHERE x.UserID = u.name COLLATE DATABASE_DEFAULT AND x.Event = N'{Access.SignIn}')
+        FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id AND r.name IN (N'{Office}', N'{Contractor}')
+        JOIN sys.database_principals u ON u.principal_id = m.member_principal_id JOIN sys.server_principals l ON l.sid = u.sid
+        GROUP BY u.name, l.is_disabled ORDER BY u.name
+        """, r => new Person(r.GetString(0), r.GetString(1), r.GetBoolean(2), !r.GetBoolean(3), r.GetString(4))
         {
-            await using var c = await Open();
-            if (!await TargetExists(c)) return [];
-            await c.ChangeDatabaseAsync(_target);
-            // A database from before contractors were limited gets the table with its next import or saved user.
-            var contractor = await Scalar(c, "SELECT OBJECT_ID('dbo.App_UserContractor')") is int ? "ISNULL((SELECT x.Contractor FROM dbo.App_UserContractor x WHERE x.UserID = u.name COLLATE DATABASE_DEFAULT), N'')" : "N''";
-            return await Query(c, $"""
-                SELECT u.name, ISNULL((SELECT TOP (1) p.UserName FROM dbo.Tbl_Users p WHERE p.UserID = u.name COLLATE DATABASE_DEFAULT), N''), CAST(MAX(IIF(r.name = N'{Office}', 1, 0)) AS bit), l.is_disabled, {contractor}
-                FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id AND r.name IN (N'{Office}', N'{Contractor}')
-                JOIN sys.database_principals u ON u.principal_id = m.member_principal_id JOIN sys.server_principals l ON l.sid = u.sid
-                GROUP BY u.name, l.is_disabled ORDER BY u.name
-                """, r => new Person(r.GetString(0), r.GetString(1), r.GetBoolean(2), !r.GetBoolean(3), r.GetString(4)));
-        }
-        catch (SqlException e) { throw Failed(e); }
-    }
+            Grant = r.IsDBNull(5) && r.IsDBNull(6) ? null : new(r[5] as string, Access.Parse(r[6])),
+            LastSignIn = r[7] is DateTime at ? Local(at) : null,
+        }));
 
     /// <summary>Lets a user in or keeps them out. Only for logins this tool made.</summary>
-    public async Task SetActive(string id, bool active)
+    public Task SetActive(string id, bool active) => Manage(async c =>
     {
-        try
-        {
-            await using var c = await Open();
-            if (!await TargetExists(c)) return;
-            await c.ChangeDatabaseAsync(_target);
-            if (await Owner(c, id) != Account.Ours) throw new StoreException($"نام کاربری «{id}» متعلق به این سامانه نیست.");
-            await Exec(c, "BEGIN TRANSACTION");
-            await Upgrade(c);
-            await Exec(c, $"ALTER LOGIN {Name(id)} {(active ? "ENABLE" : "DISABLE")}");
-            await EndSessions(c, id);
-            await Exec(c, "COMMIT");
-        }
-        catch (SqlException e) { throw Failed(e); }
-    }
+        if (await Owner(c, id) != Account.Ours) throw new StoreException($"نام کاربری «{id}» متعلق به این سامانه نیست.");
+        await Exec(c, $"ALTER LOGIN {Name(id)} {(active ? "ENABLE" : "DISABLE")}");
+        await EndSessions(c, id);
+        await Log(c, "کاربر", $"{id}: {(active ? "باز شد" : "بسته شد")}");
+        return true;
+    });
 
     /// <summary>The web service refuses every sign-in of this user from before now.</summary>
     static Task EndSessions(SqlConnection c, string id) => Exec(c, "DELETE dbo.App_AccessChange WHERE UserID = @id; INSERT dbo.App_AccessChange (UserID, At) VALUES (@id, SYSUTCDATETIME())", ("@id", id));
@@ -285,6 +279,16 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             CREATE TABLE dbo.App_UserContractor (UserID nvarchar(128) NOT NULL PRIMARY KEY, Contractor nvarchar(50) NOT NULL);
         END;
         IF OBJECT_ID(N'dbo.App_AccessChange') IS NULL CREATE TABLE dbo.App_AccessChange (UserID nvarchar(128) NOT NULL PRIMARY KEY, At datetime2 NOT NULL);
+        IF OBJECT_ID(N'dbo.App_UserAccess') IS NULL
+        BEGIN
+            CREATE TABLE dbo.App_Team (Name nvarchar(50) NOT NULL PRIMARY KEY, Rights nvarchar(1000) NOT NULL);
+            CREATE TABLE dbo.App_UserAccess (UserID nvarchar(128) NOT NULL PRIMARY KEY, Team nvarchar(50) NULL REFERENCES dbo.App_Team (Name), Rights nvarchar(1000) NULL,
+                CHECK (Team IS NULL AND Rights IS NOT NULL OR Team IS NOT NULL AND Rights IS NULL));
+            CREATE TABLE dbo.App_Log (Id int IDENTITY PRIMARY KEY, At datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), UserID nvarchar(128) NOT NULL, Event nvarchar(50) NOT NULL, Detail nvarchar(1000) NOT NULL);
+        END;
+        GRANT SELECT ON dbo.App_Team TO {Office};
+        GRANT SELECT ON dbo.App_UserAccess TO {Office};
+        GRANT INSERT ON dbo.App_Log TO {Office};
         GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.App_Owner TO {Office};
         GRANT SELECT ON dbo.App_UserContractor TO {Office};
         GRANT SELECT ON dbo.App_AccessChange TO {Office};
@@ -539,9 +543,10 @@ public class OldSystem(string connectionString) : IAsyncDisposable
         }
     }
 
-    static StoreException Failed(Exception e) => e as StoreException ?? new($"خطای SQL Server: {e.Message}", e);
+    static StoreException Failed(Exception e) => e as StoreException ?? new(e is SqlException { Number: 18456 or 18470 or 4060 } ? "ورود به پایگاه داده پذیرفته نشد. نام کاربری و رمز عبور را بررسی کنید." : $"خطای SQL Server: {e.Message}", e);
 
-    async Task<SqlConnection> Open()
+    /// <summary>The access manager is also open to the app's own administrator, who is no sysadmin; SQL Server refuses that login everything beyond its rights.</summary>
+    async Task<SqlConnection> Open(bool access = false)
     {
         if (_target == "") throw new StoreException("نام پایگاه داده جدید مشخص نشده است.");
         // Pooling would keep the copy in use after this class is done with it. Restoring can take long.
@@ -549,7 +554,8 @@ public class OldSystem(string connectionString) : IAsyncDisposable
         try
         {
             await c.OpenAsync();
-            if (await Scalar(c, "SELECT IS_SRVROLEMEMBER('sysadmin')") is not 1) throw new StoreException("این کار فقط با حساب مدیر SQL Server (sysadmin) ممکن است.");
+            if (await Scalar(c, "SELECT IS_SRVROLEMEMBER('sysadmin')") is not 1 && !(access && await Scalar(c, "SELECT ORIGINAL_LOGIN()") is Access.AdminLogin))
+                throw new StoreException(access ? "مدیریت دسترسی فقط با حساب مدیر باز می‌شود." : "این کار فقط با حساب مدیر SQL Server (sysadmin) ممکن است.");
             return c;
         }
         catch { await c.DisposeAsync(); throw; }

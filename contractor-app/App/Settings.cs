@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -12,6 +13,8 @@ class Settings
     /// <summary>Reports of a computer that works without a connection.</summary>
     public static readonly string LocalData = Path.Combine(Folder, "reports.json");
     public static readonly Settings Current = Load();
+    /// <summary>The first password of the administrator, hashed; put in by release.sh and never in the source. Null in a build without it.</summary>
+    public static readonly string? AdminHash = typeof(Settings).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "AdminHash")?.Value;
 
     public bool Dark { get; set; }
     public int Mode { get; set; }

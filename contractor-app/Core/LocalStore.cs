@@ -56,7 +56,7 @@ public class LocalStore : IReportStore
     {
         lock (_reports)
         {
-            lookups = lookups with { Office = false };
+            lookups = lookups with { Office = false, Rights = null };
             choices = choices is { Count: > 0 } ? choices : _choices;
             Write(lookups, _reports, _rows, choices);
             (Lookups, _choices) = (lookups, choices);

@@ -47,5 +47,6 @@ jobs:
       - run: ./release.sh "$VERSION"
         env:
           VERSION: ${{ inputs.version }}
+          ADMIN_HASH: ${{ secrets.ADMIN_HASH }}
           # Fine-grained token that can write only to the release repository.
           RELEASE_TOKEN: ${{ inputs.publish && secrets.RELEASE_TOKEN || '' }}
