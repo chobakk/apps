@@ -369,7 +369,7 @@ partial class RegisterPage : Panel, IShortcuts
         {
             // A contractor owns every row on the screen.
             if (!_lookups.Office && col.Name == _register.Owner && col is { Ref: null } or { Ref: Registers.Contractors }) _grid.Columns[i].Visible = false;
-            if (_sort.TrimStart('-') == col.Name) _grid.Sorted = (i, _sort[0] == '-');
+            if (_sort.TrimStart('-') == col.Name) _grid.SortMark = (i, _sort[0] == '-');
             if (col.Kind == Kind.Text && _grid.Columns[i] is DataGridViewTextBoxColumn column) column.MaxInputLength = col.Size;
         }
         _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left) await Sort(cols[e.ColumnIndex]); };

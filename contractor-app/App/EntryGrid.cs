@@ -36,7 +36,7 @@ class EntryGrid : DataGridView
     public Action<int, int>? Room { get; set; }
     /// <summary>The column the rows are sorted by, marked with a small arrow. Windows' own arrow would take the room of a letter or two in every narrow header.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public (int Column, bool Down)? Sorted { get; set; }
+    public (int Column, bool Down)? SortMark { get; set; }
     /// <summary>How this Windows, and so Excel, writes numbers.</summary>
     public static NumberFormatInfo Numbers = NumberFormatInfo.InvariantInfo;
 
@@ -51,10 +51,11 @@ class EntryGrid : DataGridView
             {
                 // First, because the other settings are kept in it.
                 CellTemplate = new ListCell(),
-                DataSource = choices[i],
                 FlatStyle = FlatStyle.Flat,
                 DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing,
             };
+            // Not a data source: rows measured before the grid is on screen would never find their text in one, and stay blank.
+            if (column is DataGridViewComboBoxColumn list) list.Items.AddRange([.. choices[i]!]);
             (column.HeaderText, column.FillWeight, column.ReadOnly, column.SortMode) = (c.Header, c.Weight, c.Set == null, DataGridViewColumnSortMode.NotSortable);
             if (c.Number) column.HeaderCell.Style.Alignment = column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.Columns.Add(column);
@@ -292,11 +293,12 @@ class EntryGrid : DataGridView
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (Sorted is var (column, down) && GetCellDisplayRectangle(column, -1, true) is { Width: > 0 } header)
+        if (SortMark is var (column, down) && GetCellDisplayRectangle(column, -1, true) is { Width: > 0 } header)
         {
             var (x, y, size) = (header.X + header.Width / 2, header.Y + S(2), S(4));
             using var arrow = new SolidBrush(Strong);
-            e.Graphics.FillPolygon(arrow, down ? [new(x - size, y), new(x + size, y), new(x, y + size)] : [new Point(x - size, y + size), new(x + size, y + size), new(x, y)]);
+            Point[] shape = down ? [new(x - size, y), new(x + size, y), new(x, y + size)] : [new(x - size, y + size), new(x + size, y + size), new(x, y)];
+            e.Graphics.FillPolygon(arrow, shape);
         }
         // The outside box, around the cells and not around the empty space under them.
         var height = Math.Min(ColumnHeadersHeight + Rows.GetRowsHeight(DataGridViewElementStates.Visible) - VerticalScrollingOffset, ClientSize.Height);
