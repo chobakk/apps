@@ -555,6 +555,7 @@ class MainForm : Form
             g.FillEllipse(dot, r.Right - S(10), S(31), S(7), S(7));
         }) { Dock = DockStyle.Top, Height = S(50), AccessibleName = $"{_user}، {_source}" });
 
+        side.Controls.Add(new UpdateBar(true) { Bounds = new Rectangle(S(16), S(62), S(192), S(22)) });
         side.Controls.Add(modules);
         side.Controls.Add(user);
         side.Controls.Add(new Drawing((g, r) =>

@@ -85,7 +85,7 @@ On the login screen, شبکه دفتر, then راه‌اندازی پایگاه 
 
 ## Updates and releases
 
-The installed app looks for a newer version at every start, downloads it in the background and installs it at the next start ([Velopack](https://velopack.io)). It asks the public repository in `Core/Updates.cs`. Where GitHub is blocked, run the newest `ContractorApp.Desktop-win-Setup.exe` by hand; data and settings stay.
+The installed app looks for a newer version at every start, downloads it in the background and installs it at the next start ([Velopack](https://velopack.io)). A bar on the login screen, on the side bar and in درباره برنامه shows the check and the download. A failure is told in درباره برنامه only, since many work without internet. While installing, Velopack shows a small window of its own, in English. It asks the public repository in `Core/Updates.cs`. Where GitHub is blocked, run the newest `ContractorApp.Desktop-win-Setup.exe` by hand; data and settings stay.
 
 ```
 ADMIN_HASH=... ./release.sh 1.2.0                         # builds Releases/, publishes nothing

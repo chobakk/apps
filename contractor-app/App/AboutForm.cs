@@ -27,12 +27,11 @@ class AboutForm : Form
         void Place(Control c, int x, int y, int width, int height) { c.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(c); }
 
         var (check, close) = (new ActionButton("بررسی به‌روزرسانی", Look.Primary), new ActionButton("بستن") { DialogResult = DialogResult.Cancel });
-        var state = new Label { ForeColor = Mute, Text = "نسخه‌های تازه از گیت‌هاب می‌آیند." };
         Place(new Drawing((g, r) => DrawLogo(g, r)) { AccessibleName = "نشان برنامه" }, 684, 20, 48, 48);
         Place(new Label { Text = "سامانه پیمانکاران", Font = Heading }, 372, 18, 300, 28);
         Place(new Label { Text = Shamsi.Digits($"نسخه {typeof(AboutForm).Assembly.GetName().Version!.ToString(3)}"), ForeColor = Mute }, 372, 46, 300, 24);
         Place(check, 562, 84, 170, 36);
-        Place(state, 28, 90, 522, 44);
+        Place(new UpdateBar(false), 28, 84, 522, 36);
 
         Place(new Label { Text = "تغییرات هر نسخه", Font = Bold }, 312, 142, 420, 26);
         using var reader = new StreamReader(typeof(AboutForm).Assembly.GetManifestResourceStream(typeof(AboutForm), "changelog.txt")!);
@@ -49,11 +48,14 @@ class AboutForm : Form
         ClientSize = new Size(S(760), S(534));
         ActiveControl = check;
         CancelButton = close;
-        check.Click += async (_, _) =>
+        async void Check()
         {
-            (check.Enabled, state.Text) = (false, "در حال بررسی...");
-            var result = await Updater.Check();
-            if (!IsDisposed) (check.Enabled, state.Text) = (true, result);
-        };
+            check.Enabled = false;
+            await Updater.Check();
+            if (!IsDisposed) check.Enabled = true;
+        }
+        check.Click += (_, _) => Check();
+        // The one from the start of the program may still be at work.
+        if (Updater.State.Running) Check();
     }
 }
