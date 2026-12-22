@@ -34,6 +34,9 @@ class EntryGrid : DataGridView
     /// <summary>Called with the first row of a paste and each row it reaches, so that the owner of the rows can put a new one there.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Action<int, int>? Room { get; set; }
+    /// <summary>The column the rows are sorted by, marked with a small arrow. Windows' own arrow would take the room of a letter or two in every narrow header.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public (int Column, bool Down)? Sorted { get; set; }
     /// <summary>How this Windows, and so Excel, writes numbers.</summary>
     public static NumberFormatInfo Numbers = NumberFormatInfo.InvariantInfo;
 
@@ -46,6 +49,8 @@ class EntryGrid : DataGridView
         {
             DataGridViewColumn column = choices[i] is not { Count: <= Listed } ? new DataGridViewTextBoxColumn { MaxInputLength = 500 } : new DataGridViewComboBoxColumn
             {
+                // First, because the other settings are kept in it.
+                CellTemplate = new ListCell(),
                 DataSource = choices[i],
                 FlatStyle = FlatStyle.Flat,
                 DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing,
@@ -53,6 +58,10 @@ class EntryGrid : DataGridView
             (column.HeaderText, column.FillWeight, column.ReadOnly, column.SortMode) = (c.Header, c.Weight, c.Set == null, DataGridViewColumnSortMode.NotSortable);
             if (c.Number) column.HeaderCell.Style.Alignment = column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.Columns.Add(column);
+            // Dates, numbers and codes cannot wrap, so the longest one has to fit; only very long ones, such as file paths, are cut. A label has round ends, a count has the minus and the plus.
+            var longest = rows.SelectMany(r => c.Get(r).Split((char[]?)null)).Distinct().OrderByDescending(word => word.Length).Take(10).Append("").Max(word => TextWidth(word, Bold));
+            var width = c is { Total: not null, Set: not null } ? S(84) : Math.Min(longest + S(c.Tag != null ? 28 : 16), S(170));
+            column.MinimumWidth = Math.Max(column.MinimumWidth, width);
         }
 
         var typed = "";
@@ -208,14 +217,16 @@ class EntryGrid : DataGridView
     {
         (Dock, VirtualMode, DoubleBuffered) = (DockStyle.Fill, true, true);
         (AllowUserToAddRows, AllowUserToDeleteRows, AllowUserToResizeRows, RowHeadersVisible, MultiSelect) = (false, false, false, false, false);
-        (BorderStyle, CellBorderStyle, ColumnHeadersBorderStyle) = (BorderStyle.None, DataGridViewCellBorderStyle.SingleHorizontal, DataGridViewHeaderBorderStyle.Single);
+        (BorderStyle, CellBorderStyle, ColumnHeadersBorderStyle) = (BorderStyle.None, DataGridViewCellBorderStyle.Single, DataGridViewHeaderBorderStyle.Single);
         (BackgroundColor, GridColor, EnableHeadersVisualStyles) = (Page, Line, false);
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-        ColumnHeadersHeight = S(36);
-        RowTemplate.Height = S(36);
+        // Long headers and texts wrap, so that no table has to scroll sideways.
+        ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCells;
+        RowTemplate.Height = RowTemplate.MinimumHeight = S(36);
         DefaultCellStyle = Style(Page, Ink, Pick);
         ColumnHeadersDefaultCellStyle = Style(Head, Mute, Head);
+        ColumnHeadersDefaultCellStyle.Font = Small;
         // Right-to-left cells leave their bottom corner pixel unpainted, which shows as black dots.
         CellPainting += (_, e) =>
         {
@@ -223,6 +234,81 @@ class EntryGrid : DataGridView
             e.Graphics!.FillRectangle(line, e.CellBounds);
         };
         DataError += (_, e) => e.ThrowException = false;
+        // The rows get their height last, and the bar they need takes some of the width.
+        VerticalScrollBar.VisibleChanged += (_, _) => { if (IsHandleCreated) BeginInvoke(Refit); };
+    }
+
+    /// <summary>The wanted proportions, and the ones last given to the grid. A difference means that the user has dragged a column.</summary>
+    float[] _weights = [], _fitted = [];
+
+    float[] Weights() => [.. Columns.Cast<DataGridViewColumn>().Select(c => c.FillWeight)];
+
+    /// <summary>Tables with the same headers share their column widths.</summary>
+    string Key => string.Join("|", Columns.Cast<DataGridViewColumn>().Select(c => c.HeaderText));
+
+    protected override void OnColumnAdded(DataGridViewColumnEventArgs e)
+    {
+        // A header wraps between its words, never inside one.
+        e.Column.MinimumWidth = e.Column.HeaderText.Split(' ').Max(word => TextWidth(word, Small)) + S(16);
+        base.OnColumnAdded(e);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        _weights = Settings.Current.Widths.GetValueOrDefault(Key) ?? Weights();
+        Refit();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        Refit();
+    }
+
+    /// <summary>Shares the width by the wanted proportions, after every column has its least width. The grid's own sharing misses the total by some pixels when many columns are at their least.</summary>
+    void Refit()
+    {
+        if (_weights.Length == 0) return;
+        var shown = Columns.Cast<DataGridViewColumn>().Where(c => c.Visible).ToList();
+        var width = ClientSize.Width - (VerticalScrollBar.Visible ? VerticalScrollBar.Width : 0);
+        ScrollBars = shown.Sum(c => c.MinimumWidth) > width ? ScrollBars.Both : ScrollBars.Vertical;
+        var free = shown.ToList();
+        float Share() => (width - shown.Except(free).Sum(c => c.MinimumWidth)) / free.Sum(c => _weights[c.Index]);
+        while (free.Count > 0 && Share() is var least && free.RemoveAll(c => _weights[c.Index] * least < c.MinimumWidth) > 0) { }
+        var share = free.Count > 0 ? Share() : 0;
+        foreach (var c in shown) c.FillWeight = free.Contains(c) ? _weights[c.Index] * share : c.MinimumWidth;
+        _fitted = Weights();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (IsDisposed || Weights() is var now && now.SequenceEqual(_fitted)) return;
+        Settings.Current.Widths[Key] = _weights = _fitted = now;
+        Settings.Current.Save();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (Sorted is var (column, down) && GetCellDisplayRectangle(column, -1, true) is { Width: > 0 } header)
+        {
+            var (x, y, size) = (header.X + header.Width / 2, header.Y + S(2), S(4));
+            using var arrow = new SolidBrush(Strong);
+            e.Graphics.FillPolygon(arrow, down ? [new(x - size, y), new(x + size, y), new(x, y + size)] : [new Point(x - size, y + size), new(x + size, y + size), new(x, y)]);
+        }
+        // The outside box, around the cells and not around the empty space under them.
+        var height = Math.Min(ColumnHeadersHeight + Rows.GetRowsHeight(DataGridViewElementStates.Visible) - VerticalScrollingOffset, ClientSize.Height);
+        using var pen = new Pen(Edge);
+        e.Graphics.DrawRectangle(pen, VerticalScrollBar.Visible ? VerticalScrollBar.Width : 0, 0, ClientSize.Width - 1 - (VerticalScrollBar.Visible ? VerticalScrollBar.Width : 0), height - 1);
+    }
+
+    protected override void OnScroll(ScrollEventArgs e)
+    {
+        base.OnScroll(e);
+        // Scrolling moves the painted picture, and the outside box with it.
+        Invalidate();
     }
 
     /// <summary>A block of cells pasted while a cell is being typed in is meant for the table, not for that one cell.</summary>
@@ -243,8 +329,20 @@ class EntryGrid : DataGridView
     protected static DataGridViewCellStyle Style(Color back, Color ink, Color selected) => new()
     {
         BackColor = back, ForeColor = ink, SelectionBackColor = selected, SelectionForeColor = ink, Font = Body,
-        Padding = new Padding(S(4), 0, S(4), 0), Alignment = DataGridViewContentAlignment.MiddleLeft,
+        Padding = new Padding(S(2), S(5), S(2), S(5)), Alignment = DataGridViewContentAlignment.MiddleLeft, WrapMode = DataGridViewTriState.True,
     };
+}
+
+/// <summary>A choice that asks for the height of its wrapped text; the standard one always asks for a single line.</summary>
+class ListCell : DataGridViewComboBoxCell
+{
+    protected override Size GetPreferredSize(Graphics graphics, DataGridViewCellStyle style, int row, Size limit)
+    {
+        var size = base.GetPreferredSize(graphics, style, row, limit);
+        if (limit.Width <= 0 || row < 0) return size;
+        var text = MeasureTextHeight(graphics, $"{GetValue(row)}", style.Font!, Math.Max(1, limit.Width - style.Padding.Horizontal - S(6)), TextFormatFlags.WordBreak);
+        return size with { Height = Math.Max(size.Height, text + style.Padding.Vertical + S(3)) };
+    }
 }
 
 /// <summary>The list under the date: thirty days, newest first, with report number and headcount.</summary>
@@ -259,8 +357,8 @@ class DayList : EntryGrid
 
     public DayList()
     {
-        (ReadOnly, SelectionMode, CellBorderStyle, BackgroundColor) = (true, DataGridViewSelectionMode.FullRowSelect, DataGridViewCellBorderStyle.SingleHorizontal, Page);
-        (RowTemplate.Height, ColumnHeadersHeight) = (S(30), S(30));
+        (ReadOnly, SelectionMode) = (true, DataGridViewSelectionMode.FullRowSelect);
+        RowTemplate.Height = RowTemplate.MinimumHeight = S(30);
         foreach (var (header, weight) in new[] { ("روز", 20), ("", 27), ("شماره", 34), ("نفرات", 19) })
             Columns.Add(new DataGridViewTextBoxColumn { HeaderText = header, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable });
         CellValueNeeded += (_, e) =>
