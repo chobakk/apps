@@ -7,7 +7,7 @@ using Microsoft.Data.SqlClient;
 namespace ContractorApp.Core;
 
 /// <summary>Reads and writes the SQL Server database. userName is stored with every activity line; office opens the registers.</summary>
-public class SqlStore(string connectionString, string userName, bool office) : IReportStore
+public class SqlStore(string connectionString, string userName, bool office) : IReportStore, IAccount
 {
     public bool Office => office;
 
@@ -36,6 +36,13 @@ public class SqlStore(string connectionString, string userName, bool office) : I
             """).ExecuteScalarAsync())!;
         return role == 0 || role == 3 && !allowAdmin ? null : new SqlStore(connectionString, user == "" ? Environment.UserName : user, role > 1);
     });
+
+    public Task ChangePassword(string oldPassword, string newPassword)
+    {
+        var user = new SqlConnectionStringBuilder(connectionString);
+        if (!user.IntegratedSecurity) user.Password = oldPassword;
+        return Passwords.Change(user.ConnectionString, newPassword);
+    }
 
     // ---- daily report ----
 

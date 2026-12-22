@@ -13,6 +13,6 @@ static class Program
         Ui.Init(dark: false);
 
         using var login = new LoginForm();
-        if (login.ShowDialog() == DialogResult.OK) Application.Run(new MainForm(login.Store!, login.Source));
+        if (login.ShowDialog() == DialogResult.OK) Application.Run(new MainForm(login.Store!, login.Source, login.User));
     }
 }

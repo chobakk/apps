@@ -6,12 +6,12 @@ namespace ContractorApp.App;
 
 class MainForm : Form
 {
-    const string Daily = "گزارش روزانه";
+    const string Daily = "گزارش روزانه", Printouts = "گزارش‌ها و چاپ";
     static readonly string[] Weathers = ["آفتابی", "ابری", "بارانی", "برفی", "باد شدید"];
-    static readonly string[] Shifts = ["روز", "شب", "روز و شب"];
+    static readonly string[] Shifts = ["روز", "شب", "روز و شب", "توقف کار"];
 
     readonly IReportStore _store;
-    readonly string _source;
+    readonly string _source, _user;
     readonly DateOnly _today = DateOnly.FromDateTime(DateTime.Today);
     Lookups _lookups = new([], [], [], []);
     DailyReport _report;
@@ -21,26 +21,27 @@ class MainForm : Form
     int _tab;
 
     Panel _main = null!, _entry = null!;
-    Label _state = null!, _message = null!, _range = null!;
-    FlowLayoutPanel _totals = null!;
+    Label _message = null!, _range = null!;
+    Drawing _state = null!, _figures = null!, _checks = null!;
     ProgressBar _progress = null!;
-    ActionButton _save = null!, _undo = null!, _newer = null!;
+    ActionButton _save = null!, _undo = null!, _newer = null!, _date = null!;
     TabButton[] _tabs = [];
     Field _number = null!;
     DayList _list = null!;
+    Form _calendar = null!;
     EntryGrid? _grid;
     string _module = Daily;
     RegisterPage? _page;
-    Control _top = null!;
+    Control _side = null!;
 
-    public MainForm(IReportStore store, string source)
+    public MainForm(IReportStore store, string source, string user)
     {
-        (_store, _source, _lastDay, _report) = (store, source, _today, new DailyReport { ReportDate = _today });
+        (_store, _source, _user, _lastDay, _report) = (store, source, user, _today, new DailyReport { ReportDate = _today });
         Text = "سامانه پیمانکاران";
         (RightToLeft, Font, StartPosition) = (RightToLeft.Yes, Body, FormStartPosition.CenterScreen);
         var screen = Screen.PrimaryScreen!.WorkingArea.Size;
-        Size = new Size(Math.Min(S(1360), screen.Width), Math.Min(S(820), screen.Height));
-        MinimumSize = new Size(Math.Min(S(1060), screen.Width), Math.Min(S(600), screen.Height));
+        Size = new Size(Math.Min(S(1400), screen.Width), Math.Min(S(880), screen.Height));
+        MinimumSize = new Size(Math.Min(S(1180), screen.Width), Math.Min(S(680), screen.Height));
         Render();
         Shown += async (_, _) => await Open(_today);
         FormClosing += (_, e) => e.Cancel = _busy || !MayLeave();
@@ -61,7 +62,7 @@ class MainForm : Form
             if (_lookups.JobTitles.Count == 0)
             {
                 _lookups = await _store.GetLookups();
-                ShowTop();
+                ShowSide();
             }
             if (_days.Count == 0) await LoadDays();
             var report = await _store.Get(date);
@@ -156,7 +157,7 @@ class MainForm : Form
         if (module == _module) return;
         if (_busy || !MayLeave())
         {
-            ShowTop();
+            ShowSide();
             return;
         }
         (_module, _dirty) = (module, false);
@@ -202,19 +203,20 @@ class MainForm : Form
         _message.Visible = text != "";
     }
 
+    /// <summary>What a report needs before it counts as sent. Notes stay optional.</summary>
+    (string Text, bool Done, bool Needed)[] Checks() =>
+    [
+        ("وضعیت جوی انتخاب شد", _report.Weather.SiteStatus != "", true),
+        ("حداقل یک فعالیت با مقدار", _report.Narratives.Any(n => n.Qty > 0), true),
+        ("نیروی انسانی ثبت شد", _report.ManPower.Any(m => m.Present() > 0), true),
+        ("یادداشت (اختیاری)", _report.Comments is not { Client: "", Contractor: "", Hse: "" }, false),
+    ];
+
     void UpdateFigures()
     {
-        _state.Text = _dirty ? "تغییرات ذخیره نشده" : _report.Version > 0 ? "ذخیره‌شده" : "گزارشی ثبت نشده";
         _save.Enabled = _undo.Enabled = _dirty;
-
-        var direct = _lookups.JobTitles.Where(j => j.Direct).Select(j => j.Id).ToHashSet();
-        var present = _report.ManPower.Sum(m => m.Present());
-        var directPresent = _report.ManPower.Where(m => direct.Contains(m.JobId)).Sum(m => m.Present());
-        var active = _report.Machinery.Sum(m => m.DayQty + m.NightQty);
-        foreach (var (tab, count) in _tabs.Zip([_report.Narratives.Count, present, active])) tab.SetCount(Shamsi.Digits($"{count}"));
-
-        int[] figures = [present, directPresent, present - directPresent, _report.ManPower.Sum(m => m.Resting()), active, _report.Machinery.Sum(m => m.IdleQty), _report.Machinery.Sum(m => m.RepairQty)];
-        foreach (var (label, figure) in _totals.Controls.Cast<Label>().Zip(figures)) label.Text = Shamsi.Digits($"{label.Tag} {figure}");
+        foreach (var (tab, count) in _tabs.Zip([_report.Narratives.Count, _report.ManPower.Sum(m => m.Present()), _report.Machinery.Sum(m => m.DayQty + m.NightQty)])) tab.SetCount(Shamsi.Digits($"({count})"));
+        foreach (var drawing in new[] { _state, _figures, _checks }) drawing.Invalidate();
     }
 
     // ---- screen ----
@@ -224,39 +226,43 @@ class MainForm : Form
     {
         SuspendLayout();
         foreach (var old in Controls.Cast<Control>().ToList()) old.Dispose();
-        (BackColor, ForeColor, FormCaptionBackColor) = (Chrome, Ink, Page);
-        _page = null;
-        if (_module != Daily)
-        {
-            Controls.Add(_page = new RegisterPage(_store, _module));
-            Controls.Add(_top = TopBar());
-            ResumeLayout(true);
-            return;
-        }
+        _calendar?.Dispose();
+        (BackColor, ForeColor, FormCaptionBackColor, _page) = (Chrome, Ink, Nav, null);
+        FormCaptionTextColor = NavInk;
         // Docking runs from the last added control to the first, so the filling one goes in first.
-        Controls.Add(_main = new Panel { Dock = DockStyle.Fill, BackColor = Page });
-        Controls.Add(SideBar());
-        Controls.Add(StatusBar());
-        Controls.Add(_top = TopBar());
-        ShowReport();
+        if (_module == Daily) Controls.Add(_main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), S(14), S(24), S(20)) });
+        else Controls.Add(_module == Printouts ? new ReportsPage(_store, _lookups) : _page = new RegisterPage(_store, _module));
+        Controls.Add(_side = SideBar());
+        if (_module == Daily)
+        {
+            Calendar();
+            ShowReport();
+        }
         ResumeLayout(true);
     }
 
-    void ShowTop()
+    void ShowSide()
     {
-        _top.Dispose();
-        Controls.Add(_top = TopBar());
+        _side.Dispose();
+        Controls.Add(_side = SideBar());
     }
 
     void ShowReport()
     {
         _main.SuspendLayout();
         foreach (var old in _main.Controls.Cast<Control>().ToList()) old.Dispose();
-        _main.Controls.Add(_entry = new Panel { Dock = DockStyle.Fill });
-        _main.Controls.Add(TabStrip());
-        _main.Controls.Add(Form());
-        _main.Controls.Add(_message = new Label { Dock = DockStyle.Top, Height = S(36), Visible = false, BackColor = BadPage, ForeColor = Bad, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(20), 0, S(20), 0), AutoEllipsis = true });
-        _main.Controls.Add(CommandBar());
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(4), S(2), S(12)) };
+        card.Controls.Add(_entry = new Panel { Dock = DockStyle.Fill });
+        card.Controls.Add(TabStrip());
+        var conditions = new Panel { Dock = DockStyle.Top, Height = S(142), Padding = new Padding(0, 0, 0, S(14)) };
+        conditions.Controls.Add(WeatherCard());
+        conditions.Controls.Add(new Panel { Dock = DockStyle.Left, Width = S(14) });
+        conditions.Controls.Add(CheckCard());
+        _main.Controls.Add(card);
+        _main.Controls.Add(conditions);
+        _main.Controls.Add(_figures = new Drawing(DrawFigures) { Dock = DockStyle.Top, Height = S(104) });
+        _main.Controls.Add(_message = new Label { Dock = DockStyle.Top, Height = S(36), Visible = false, BackColor = BadPage, ForeColor = Bad, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(12), 0, S(12), 0), AutoEllipsis = true });
+        _main.Controls.Add(Header());
         _main.Controls.Add(_progress = new ProgressBar { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false });
         ShowTab();
         UpdateFigures();
@@ -264,39 +270,58 @@ class MainForm : Form
         _main.ResumeLayout(true);
     }
 
-    Control TopBar()
+    Control SideBar()
     {
-        var bar = Ruled(new Panel { Dock = DockStyle.Top, Height = S(41) + 1, BackColor = Page, Padding = new Padding(S(8), 0, S(16), 0) }, DockStyle.Bottom);
-        var modules = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        foreach (var name in (_lookups.Office ? Registers.All.Select(r => r.Module).Distinct() : []).Prepend(Daily))
+        var side = new Panel { Dock = DockStyle.Right, Width = S(224), BackColor = Nav, Padding = new Padding(S(16), S(20), S(16), S(16)) };
+        var modules = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        foreach (var name in (_lookups.Office ? Registers.All.Select(r => r.Module).Distinct() : []).Prepend(Daily).Append(Printouts))
         {
-            var module = new TabButton(name) { Checked = name == _module };
+            var module = new NavButton(name) { Checked = name == _module, Size = new Size(S(192), S(42)) };
             module.CheckedChanged += (_, _) => { if (module.Checked) BeginInvoke(() => Switch(name)); };
             modules.Controls.Add(module);
         }
 
-        var themes = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false };
-        foreach (var (name, dark) in new[] { ("روشن", false), ("تیره", true) })
+        var user = new Card { Dock = DockStyle.Bottom, Height = S(_store is IAccount ? 148 : 114), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = NavHigh };
+        void Action(string text, Action click)
         {
-            var choice = new TabButton(name) { Checked = Ui.Dark == dark };
-            choice.CheckedChanged += (_, _) => { if (choice.Checked) BeginInvoke(() => SwitchTheme(dark)); };
-            themes.Controls.Add(choice);
+            var label = new NavLink { Text = text, Size = new Size(S(172), S(30)) };
+            label.Click += (_, _) => click();
+            actions.Controls.Add(label);
         }
-        bar.Controls.Add(modules);
-        bar.Controls.Add(new Label { Text = "سامانه پیمانکاران", Font = Bold, Dock = DockStyle.Right, Width = TextWidth("سامانه پیمانکاران", Bold) + S(28), TextAlign = ContentAlignment.MiddleLeft });
-        bar.Controls.Add(new Label { Text = _source, ForeColor = Mute, Dock = DockStyle.Left, Width = TextWidth(_source, Body) + S(20), TextAlign = ContentAlignment.MiddleCenter });
-        bar.Controls.Add(themes);
-        return bar;
+        Action(Ui.Dark ? "پوسته روشن" : "پوسته تیره", () => BeginInvoke(() => SwitchTheme(!Ui.Dark)));
+        if (_store is IAccount account) Action("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) Reopen(); });
+        user.Controls.Add(actions);
+        user.Controls.Add(new Drawing((g, r) =>
+        {
+            Ui.Text(g, _user, Bold, r with { Height = S(24) }, NavInk, TextFormatFlags.Right);
+            Ui.Text(g, _source, Small, new Rectangle(r.X, S(24), r.Width - S(16), S(20)), NavMute, TextFormatFlags.Right);
+            using var dot = new SolidBrush(Color.FromArgb(0x5C, 0xC2, 0x7E));
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.FillEllipse(dot, r.Right - S(10), S(31), S(7), S(7));
+        }) { Dock = DockStyle.Top, Height = S(50), AccessibleName = $"{_user}، {_source}" });
+
+        side.Controls.Add(modules);
+        side.Controls.Add(user);
+        side.Controls.Add(new Drawing((g, r) =>
+        {
+            DrawLogo(g, new Rectangle(r.Right - S(40), 0, S(40), S(40)));
+            Ui.Text(g, "سامانه پیمانکاران", Bold, new Rectangle(0, 0, r.Width - S(50), S(40)), NavInk, TextFormatFlags.Right);
+        }) { Dock = DockStyle.Top, Height = S(66), AccessibleName = "سامانه پیمانکاران" });
+        return side;
+    }
+
+    /// <summary>The old password no longer opens connections, so the program starts again at the login screen.</summary>
+    void Reopen()
+    {
+        _dirty = false;
+        Application.Restart();
     }
 
     void SwitchTheme(bool dark)
     {
         // A register is loaded again, so its unsaved rows would be lost.
-        if (_page?.MayDiscard() == false)
-        {
-            ShowTop();
-            return;
-        }
+        if (_page?.MayDiscard() == false) return;
         _grid?.EndEdit();
         SetTheme(dark);
         Application.SetColorMode(dark ? SystemColorMode.Dark : SystemColorMode.Classic);
@@ -304,32 +329,32 @@ class MainForm : Form
         _main.Enabled = !_busy;
     }
 
-    Control SideBar()
-    {
-        var side = Ruled(new Panel { Dock = DockStyle.Right, Width = S(352), BackColor = Chrome }, DockStyle.Left);
-        var top = new Panel { Dock = DockStyle.Top, Height = S(46), Padding = new Padding(S(6), S(7), S(12), S(7)) };
-        top.Controls.Add(_range = new Label { Dock = DockStyle.Fill, Font = Bold, TextAlign = ContentAlignment.MiddleLeft });
+    // ---- the day ----
 
-        var (older, today) = (new ActionButton("قبل", Look.Quiet) { AccessibleName = "۳۰ روز قبل" }, new ActionButton("امروز", Look.Quiet));
-        _newer = new ActionButton("بعد", Look.Quiet) { AccessibleName = "۳۰ روز بعد" };
+    /// <summary>The last thirty days, opened from the date in the header.</summary>
+    void Calendar()
+    {
+        _calendar = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, KeyPreview = true, AccessibleName = "انتخاب روز",
+            Size = new Size(S(360), S(420)), BackColor = Edge, ForeColor = Ink, Font = Body, RightToLeft = RightToLeft.Yes, Padding = new Padding(1),
+        };
+        _calendar.Deactivate += (_, _) => _calendar.Hide();
+        _calendar.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) _calendar.Hide(); };
+        var top = new Panel { Dock = DockStyle.Top, Height = S(48), BackColor = Page, Padding = new Padding(S(6), S(6), S(12), S(6)) };
+        top.Controls.Add(_range = new Label { Dock = DockStyle.Fill, Font = Bold, TextAlign = ContentAlignment.MiddleLeft });
+        var older = new ActionButton("قبل", Look.Quiet) { AccessibleName = "۳۰ روز قبل", Dock = DockStyle.Left };
+        _newer = new ActionButton("بعد", Look.Quiet) { AccessibleName = "۳۰ روز بعد", Dock = DockStyle.Left };
         older.Click += async (_, _) => await MoveDays(_lastDay.AddDays(-DayList.Length));
         _newer.Click += async (_, _) => await MoveDays(_lastDay.AddDays(DayList.Length));
-        today.Click += async (_, _) =>
-        {
-            if (_lastDay != _today) await MoveDays(_today);
-            await Open(_today);
-        };
-        foreach (var button in new[] { older, today, _newer })
-        {
-            button.Dock = DockStyle.Left;
-            top.Controls.Add(button);
-        }
-
+        top.Controls.AddRange([older, _newer]);
         _list = new DayList();
-        _list.Picked += async day => { if (day != _report.ReportDate) await Open(day); };
-        side.Controls.Add(_list);
-        side.Controls.Add(top);
-        return side;
+        _list.Picked += async day =>
+        {
+            _calendar.Hide();
+            if (day != _report.ReportDate) await Open(day);
+        };
+        _calendar.Controls.AddRange([_list, top]);
     }
 
     void FillDays()
@@ -339,68 +364,132 @@ class MainForm : Form
         _list.Fill(_lastDay, _days, _report.ReportDate);
     }
 
-    Control StatusBar()
+    Control Header()
     {
-        var bar = Ruled(new Panel { Dock = DockStyle.Bottom, Height = S(30), BackColor = Chrome, Padding = new Padding(S(12), 0, S(8), 0) }, DockStyle.Top);
-        _totals = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        foreach (var name in new[] { "نفرات حاضر:", "مستقیم:", "غیرمستقیم:", "استراحت:", "ماشین‌آلات فعال:", "آماده به کار:", "در تعمیر:" })
-            _totals.Controls.Add(new Label { Tag = name, AutoSize = true, ForeColor = Mute, Margin = new Padding(S(10), S(4), S(8), 0) });
-        bar.Controls.Add(_totals);
-        return bar;
-    }
+        var header = new Panel { Dock = DockStyle.Top, Height = S(92) };
+        var top = new Panel { Dock = DockStyle.Top, Height = S(48), Padding = new Padding(0, S(4), 0, S(4)) };
+        var below = new Panel { Dock = DockStyle.Top, Height = S(36) };
+        var title = _report.ReportNo == "" ? Daily : $"{Daily} شماره {_report.ReportNo}";
 
-    Control CommandBar()
-    {
-        var bar = new Panel { Dock = DockStyle.Top, Height = S(54), Padding = new Padding(S(20), S(11), S(20), S(11)) };
-        var title = Shamsi.Long(_report.ReportDate);
-        _save = new ActionButton("ذخیره گزارش", Look.Primary) { Dock = DockStyle.Left };
-        _undo = new ActionButton("لغو تغییرات") { Dock = DockStyle.Left };
+        _save = new ActionButton(_lookups.Office || _store is LocalStore ? "ذخیره گزارش" : "ارسال گزارش", Look.Primary) { Dock = DockStyle.Left };
         _save.Click += async (_, _) => await Save();
-        _undo.Click += async (_, _) => await Open(_report.ReportDate);
+        _state = new Drawing((g, r) =>
+        {
+            var complete = Checks().All(c => c.Done || !c.Needed);
+            var (text, fill, ink) = _dirty ? ("ذخیره نشده", WarmPage, Warm) : _report.Version == 0 ? ("پیش‌نویس", Head, Mute) : complete ? ("ثبت‌شده و کامل", GoodPage, Good) : ("ثبت‌شده، ناقص", WarmPage, Warm);
+            Box(g, new Rectangle(S(8), S(5), r.Width - S(16), S(30)), fill, fill, 30);
+            Ui.Text(g, text, Bold, new Rectangle(S(8), S(5), r.Width - S(16), S(30)), ink);
+        }) { Dock = DockStyle.Left, Width = S(150) };
 
-        bar.Controls.Add(_state = new Label { Dock = DockStyle.Fill, ForeColor = Mute, TextAlign = ContentAlignment.MiddleLeft });
-        bar.Controls.Add(new Label { Text = title, Font = Heading, Dock = DockStyle.Right, Width = TextWidth(title, Heading) + S(20), TextAlign = ContentAlignment.MiddleLeft });
-        bar.Controls.Add(_undo);
-        bar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = S(8) });
-        bar.Controls.Add(_save);
-        foreach (var (text, click) in new (string, Action)[] { ("چاپ", PrintReport), ("خروجی فایل", Export), ("ورود فایل", async () => await Import()) })
+        // The middle button shows the date and opens the list of days.
+        _date = new ActionButton(Shamsi.Long(_report.ReportDate)) { Dock = DockStyle.Left, Width = S(200), AccessibleName = "انتخاب روز" };
+        _date.Click += (_, _) =>
+        {
+            if (_busy) return;
+            _calendar.Location = _date.PointToScreen(new Point(0, _date.Height + S(4)));
+            _calendar.Show(this);
+            _list.Focus();
+        };
+        var (before, after) = (new ActionButton("\u203A") { Dock = DockStyle.Left, AccessibleName = "روز قبل" }, new ActionButton("\u2039") { Dock = DockStyle.Left, AccessibleName = "روز بعد" });
+        before.Click += async (_, _) => await Open(_report.ReportDate.AddDays(-1));
+        after.Click += async (_, _) => await Open(_report.ReportDate.AddDays(1));
+
+        top.Controls.Add(new Label { Text = title, Font = Title, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false });
+        foreach (var control in new Control[] { before, Gap(), _date, Gap(), after, _state, _save }) top.Controls.Add(control);
+
+        _undo = new ActionButton("لغو تغییرات", Look.Quiet) { Dock = DockStyle.Left };
+        _undo.Click += async (_, _) => await Open(_report.ReportDate);
+        below.Controls.Add(new Label { Text = _report.ReportDate == _today ? "امروز" : Shamsi.Short(_report.ReportDate), ForeColor = Mute, Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft });
+        foreach (var (text, click) in new (string, Action)[] { ("رفتن به امروز", async () => await Open(_today)), ("چاپ", PrintReport), ("خروجی فایل", Export), ("ورود فایل", async () => await Import()) })
         {
             var button = new ActionButton(text, Look.Quiet) { Dock = DockStyle.Left };
             button.Click += (_, _) => click();
-            // The filling label stays first, so the buttons take their room before it.
-            bar.Controls.Add(button);
-            bar.Controls.SetChildIndex(button, 1);
+            below.Controls.Add(button);
         }
-        return bar;
+        below.Controls.Add(_undo);
+        header.Controls.AddRange([below, top]);
+        return header;
+
+        static Panel Gap() => new() { Dock = DockStyle.Left, Width = S(6) };
     }
 
-    Control Form()
+    void DrawFigures(Graphics g, Rectangle r)
+    {
+        var direct = _lookups.JobTitles.Where(j => j.Direct).Select(j => j.Id).ToHashSet();
+        var present = _report.ManPower.Sum(m => m.Present());
+        var directPresent = _report.ManPower.Where(m => direct.Contains(m.JobId)).Sum(m => m.Present());
+        var (active, idle, broken) = (_report.Machinery.Sum(m => m.DayQty + m.NightQty), _report.Machinery.Sum(m => m.IdleQty), _report.Machinery.Sum(m => m.RepairQty));
+        var checks = Checks();
+        var done = checks.Count(c => c.Done && c.Needed);
+        var needed = checks.Count(c => c.Needed);
+
+        var (gap, height) = (S(14), r.Height - S(14));
+        var width = (r.Width - 3 * gap) / 4;
+        void Draw(int i, string name, string figure, string note, bool dark = false)
+        {
+            var box = new Rectangle(r.Width - width - i * (width + gap), 0, width, height);
+            Box(g, box, dark ? Nav : Page, dark ? Nav : Line, 26);
+            var text = Rectangle.Inflate(box, -S(16), 0);
+            Ui.Text(g, name, Body, text with { Y = S(8), Height = S(22) }, dark ? NavMute : Mute, TextFormatFlags.Right);
+            Ui.Text(g, Shamsi.Digits(figure), Figure, text with { Y = S(28), Height = S(36) }, dark ? Accent : Ink, TextFormatFlags.Right);
+            if (note != "") Ui.Text(g, Shamsi.Digits(note), Small, text with { Y = S(64), Height = S(20) }, Mute, TextFormatFlags.Right);
+        }
+        Draw(0, "نفرات حاضر", $"{present}", $"مستقیم {directPresent}، غیرمستقیم {present - directPresent}، استراحت {_report.ManPower.Sum(m => m.Resting())}");
+        Draw(1, "ماشین‌آلات فعال", $"{active}", $"آماده به کار {idle}، در تعمیر {broken}");
+        Draw(2, "فعالیت‌های روز", $"{_report.Narratives.Count}", $"با مقدار ثبت‌شده {_report.Narratives.Count(n => n.Qty > 0)}");
+        Draw(3, "تکمیل گزارش", $"{done} از {needed}", "", true);
+        var bar = new Rectangle(S(16), S(72), width - S(32), S(7));
+        Box(g, bar, NavHigh, NavHigh, 7);
+        if (done > 0) Box(g, bar with { X = bar.Right - bar.Width * done / needed, Width = bar.Width * done / needed }, Accent, Accent, 7);
+    }
+
+    Control CheckCard()
+    {
+        var card = new Card { Dock = DockStyle.Left, Width = S(270), Padding = new Padding(S(16), S(10), S(16), S(10)) };
+        card.Controls.Add(_checks = new Drawing((g, r) =>
+        {
+            Ui.Text(g, "آماده ارسال؟", Heading, r with { Height = S(24) }, Ink, TextFormatFlags.Right);
+            foreach (var (i, (text, ok, _)) in Checks().Index())
+            {
+                var (top, circle) = (S(27 + i * 20), new Rectangle(r.Right - S(17), S(29 + i * 20), S(16), S(16)));
+                Box(g, circle, ok ? Good : Page, ok ? Good : Edge, 16);
+                if (ok)
+                {
+                    using var pen = new Pen(Page, S(2));
+                    g.DrawLines(pen, [new(circle.X + S(4), circle.Y + S(8)), new(circle.X + S(7), circle.Y + S(10)), new Point(circle.X + S(11), circle.Y + S(5))]);
+                }
+                Ui.Text(g, text, Small, new Rectangle(r.X, top, r.Width - S(24), S(20)), ok ? Ink : Mute, TextFormatFlags.Right);
+            }
+        }) { Dock = DockStyle.Fill, AccessibleName = "آماده ارسال؟" });
+        return card;
+    }
+
+    Control WeatherCard()
     {
         var weather = _report.Weather;
-        var form = Ruled(new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(72), WrapContents = false, Padding = new Padding(S(10), 0, S(12), 0) }, DockStyle.Bottom);
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(16), S(12), S(16), S(8)) };
+        var signs = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(46), WrapContents = false };
+        // A text from the old data that is none of the five signs stays selectable.
+        foreach (var (i, name) in Weathers.Append(weather.SiteStatus).Where(w => w != "").Distinct().Index())
+        {
+            var sign = new WeatherButton(name, i) { Checked = name == weather.SiteStatus };
+            sign.CheckedChanged += (_, _) => { if (sign.Checked) { weather.SiteStatus = name; Touch(); } };
+            signs.Controls.Add(sign);
+        }
+        var fields = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
 
         Field Add(string caption, int width, Control input)
         {
-            var field = new Field(input) { Bounds = new(0, S(22), S(width), S(34)) };
-            var cell = new Panel { Size = new Size(S(width), S(58)), Margin = new Padding(S(8), 0, S(8), 0) };
+            var field = new Field(input) { Size = new Size(S(width), S(36)), Margin = new Padding(0, S(4), S(8), 0) };
             input.AccessibleName = caption;
-            cell.Controls.Add(field);
-            cell.Controls.Add(new Label { Text = caption, ForeColor = Mute, Bounds = new(0, 0, S(width), S(22)) });
-            form.Controls.Add(cell);
+            fields.Controls.Add(new Label { Text = caption, ForeColor = Mute, Size = new Size(TextWidth(caption, Body) + S(10), S(36)), Margin = new Padding(0, S(4), 0, 0), TextAlign = ContentAlignment.MiddleLeft });
+            fields.Controls.Add(field);
             return field;
-        }
-        void List(string caption, string[] choices, string value, Action<string> set)
-        {
-            var list = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
-            list.Items.AddRange(choices.Prepend("").Append(value).Distinct().ToArray());
-            list.SelectedItem = value;
-            list.SelectedIndexChanged += (_, _) => { set((string)list.SelectedItem!); Touch(); };
-            Add(caption, 150, list);
         }
         void Degrees(string caption, int? value, Action<int?> set)
         {
-            var box = new TextBox { Text = Shamsi.Digits($"{value}"), MaxLength = 3, BorderStyle = BorderStyle.None };
-            var field = Add(caption, 96, box);
+            var box = new TextBox { Text = Shamsi.Digits($"{value}"), MaxLength = 3, BorderStyle = BorderStyle.None, TextAlign = HorizontalAlignment.Center };
+            var field = Add(caption, 52, box);
             box.TextChanged += (_, _) =>
             {
                 var ok = int.TryParse(Shamsi.Latin(box.Text), NumberStyles.AllowLeadingSign, null, out var degrees);
@@ -410,26 +499,38 @@ class MainForm : Form
             };
             // Leaves on screen only what will really be saved.
             box.Leave += (_, _) => { if (field.Invalid) box.Text = ""; };
+            foreach (var step in new[] { -1, 1 })
+            {
+                var button = new ActionButton(step < 0 ? "\u2212" : "+") { AccessibleName = (step < 0 ? "کاهش " : "افزایش ") + caption, Margin = new Padding(0, S(4), S(step < 0 ? 4 : 12), 0) };
+                button.Click += (_, _) => box.Text = Shamsi.Digits($"{(int.TryParse(Shamsi.Latin(box.Text), NumberStyles.AllowLeadingSign, null, out var now) ? now + step : 0)}");
+                fields.Controls.Add(button);
+                if (step < 0) fields.Controls.SetChildIndex(button, fields.Controls.GetChildIndex(field));
+            }
+            field.Margin = new Padding(0, S(4), S(4), 0);
         }
 
         var number = new TextBox { Text = _report.ReportNo, MaxLength = 20, BorderStyle = BorderStyle.None };
-        _number = Add("شماره گزارش", 150, number);
+        _number = Add("شماره گزارش", 108, number);
         number.TextChanged += (_, _) => { _report.ReportNo = number.Text; _number.Invalid = false; Touch(); };
-        List("وضعیت هوا", Weathers, weather.SiteStatus, v => weather.SiteStatus = v);
-        List("شیفت کاری", Shifts, weather.WorkShift, v => weather.WorkShift = v);
-        Degrees("کمینه دما", weather.TempMin, v => weather.TempMin = v);
+        var shift = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
+        shift.Items.AddRange(Shifts.Prepend("").Append(weather.WorkShift).Distinct().ToArray());
+        shift.SelectedItem = weather.WorkShift;
+        shift.SelectedIndexChanged += (_, _) => { weather.WorkShift = (string)shift.SelectedItem!; Touch(); };
+        Add("شیفت", 104, shift);
+        Degrees("کمینه", weather.TempMin, v => weather.TempMin = v);
         Degrees("بیشینه دما", weather.TempMax, v => weather.TempMax = v);
-        return form;
+        card.Controls.AddRange([fields, signs]);
+        return card;
     }
 
     Control TabStrip()
     {
-        var strip = Ruled(new Panel { Dock = DockStyle.Top, Height = S(41) + 1, Padding = new Padding(S(12), 0, S(10), 0) }, DockStyle.Bottom);
+        var strip = Ruled(new Panel { Dock = DockStyle.Top, Height = S(44) + 1, Padding = new Padding(S(12), 0, S(10), 0) }, DockStyle.Bottom);
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false, Padding = new Padding(0, S(5), 0, 0), Visible = _tab == 0 };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false, Padding = new Padding(0, S(4), 0, 0), Visible = _tab == 0 };
         foreach (var (text, click) in new (string, Action)[] { ("افزودن ردیف", AddActivity), ("حذف ردیف", RemoveActivity) })
         {
-            var button = new ActionButton(text) { Height = S(30), Margin = new Padding(S(3), 0, S(3), 0) };
+            var button = new ActionButton(text) { Height = S(32), Margin = new Padding(S(3), 0, S(3), 0) };
             button.Click += (_, _) => click();
             actions.Controls.Add(button);
         }
@@ -502,7 +603,7 @@ class MainForm : Form
         return EntryGrid.For(_report.ManPower,
             new("عنوان شغلی", 17, m => jobs.TryGetValue(m.JobId, out var j) ? j.Name : Shamsi.Digits($"کد {m.JobId}")),
             new("بخش", 10, m => jobs.TryGetValue(m.JobId, out var j) ? j.Department : ""),
-            new("نوع", 10, m => jobs.TryGetValue(m.JobId, out var j) ? j.Direct ? "مستقیم" : "غیرمستقیم" : ""),
+            new("نوع", 10, m => jobs.TryGetValue(m.JobId, out var j) ? j.Direct ? "مستقیم" : "غیرمستقیم" : "", Tag: m => jobs.TryGetValue(m.JobId, out var j) ? j.Direct : null),
             Column<ManPower>.Count("بومی روز", m => m.LocalDay, (m, v) => m.LocalDay = v),
             Column<ManPower>.Count("بومی شب", m => m.LocalNight, (m, v) => m.LocalNight = v),
             Column<ManPower>.Count("بومی استراحت", m => m.LocalRest, (m, v) => m.LocalRest = v),

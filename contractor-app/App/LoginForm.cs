@@ -21,22 +21,28 @@ class LoginForm : Form
     public IReportStore? Store { get; private set; }
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Source { get; private set; } = "";
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string User { get; private set; } = "";
 
     public LoginForm()
     {
         Text = "ورود به سامانه پیمانکاران";
-        (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
+        (BackColor, ForeColor, Font, FormCaptionBackColor, FormCaptionTextColor) = (Page, Ink, Body, Nav, NavInk);
         (RightToLeft, StartPosition, FormBorderStyle, MaximizeBox) = (RightToLeft.Yes, FormStartPosition.CenterScreen, FormBorderStyle.FixedDialog, false);
-        ClientSize = new Size(S(400), S(512));
+        ClientSize = new Size(S(400), S(570));
 
         void Place(Control c, int y, int height) { c.SetBounds(S(32), S(y), S(336), S(height)); Controls.Add(c); }
-        Place(new Label { Text = "سامانه پیمانکاران", Font = Heading }, 20, 32);
-        Place(_modes, 58, 41);
-        Place(_fields, 110, 264);
-        Place(_error, 376, 48);
-        Place(_enter, 426, 34);
-        _sample.SetBounds(S(400) - S(32) - _sample.Width, S(470), _sample.Width, S(30));
-        _setup.SetBounds(S(32), S(470), _setup.Width, S(30));
+        Controls.Add(new Drawing((g, r) =>
+        {
+            DrawLogo(g, new Rectangle(r.Right - S(80), S(20), S(48), S(48)));
+            Ui.Text(g, "سامانه پیمانکاران", Title, new Rectangle(S(32), S(20), r.Width - S(124), S(48)), NavInk, TextFormatFlags.Right);
+        }) { Dock = DockStyle.Top, Height = S(88), BackColor = Nav, AccessibleName = "سامانه پیمانکاران" });
+        Place(_modes, 104, 41);
+        Place(_fields, 162, 268);
+        Place(_error, 432, 48);
+        Place(_enter, 482, 38);
+        _sample.SetBounds(S(400) - S(32) - _sample.Width, S(530), _sample.Width, S(30));
+        _setup.SetBounds(S(32), S(530), _setup.Width, S(30));
         Controls.AddRange(_sample, _setup);
         AcceptButton = _enter;
 
@@ -49,7 +55,7 @@ class LoginForm : Form
         Show(Math.Clamp(_settings.Mode, 0, Modes.Length - 1));
 
         _enter.Click += async (_, _) => await SignIn();
-        _sample.Click += (_, _) => Finish(new SampleStore(DateOnly.FromDateTime(DateTime.Today)), "داده نمونه");
+        _sample.Click += (_, _) => Finish(new SampleStore(DateOnly.FromDateTime(DateTime.Today)), "داده نمونه", "کاربر نمونه");
         _setup.Click += (_, _) =>
         {
             if (!HasServer()) return;
@@ -87,8 +93,8 @@ class LoginForm : Form
         var box = new TextBox { Text = value, BorderStyle = BorderStyle.None, RightToLeft = RightToLeft.No, MaxLength = max, AccessibleName = caption };
         box.TextChanged += (_, _) => set(box.Text.Trim());
         _fields.Controls.Add(new Label { Text = caption, ForeColor = Mute, Bounds = new(0, S(_y), S(336), S(22)) });
-        _fields.Controls.Add(new Field(box) { Bounds = new(0, S(_y + 22), S(336), S(34)) });
-        _y += 65;
+        _fields.Controls.Add(new Field(box) { Bounds = new(0, S(_y + 22), S(336), S(36)) });
+        _y += 67;
         return box;
     }
 
@@ -112,15 +118,15 @@ class LoginForm : Form
                         throw new StoreException("نشانی سرویس باید با https شروع شود.");
                     var api = new ApiClient(address);
                     await api.Login(_settings.User, _password.Text);
-                    Finish(api, "متصل به سرور");
+                    Finish(api, "متصل به سرور", _settings.User);
                     break;
                 case 1:
                     if (!HasServer()) return;
                     Finish(await SqlStore.Login(SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text), _settings.User, allowAdmin: true)
-                        ?? throw new StoreException("ورود پذیرفته نشد. نام کاربری، رمز عبور و نام پایگاه داده را بررسی کنید."), "شبکه دفتر");
+                        ?? throw new StoreException("ورود پذیرفته نشد. نام کاربری، رمز عبور و نام پایگاه داده را بررسی کنید."), "شبکه دفتر", _settings.User == "" ? Environment.UserName : _settings.User);
                     break;
                 default:
-                    Finish(new LocalStore(Settings.LocalData), "بدون اتصال");
+                    Finish(new LocalStore(Settings.LocalData), "بدون اتصال", "این رایانه");
                     break;
             }
         }
@@ -134,9 +140,9 @@ class LoginForm : Form
 
     void SetBusy(bool busy) => _modes.Enabled = _fields.Enabled = _enter.Enabled = _sample.Enabled = _setup.Enabled = !busy;
 
-    void Finish(IReportStore store, string source)
+    void Finish(IReportStore store, string source, string user)
     {
-        (Store, Source, DialogResult) = (store, source, DialogResult.OK);
+        (Store, Source, User, DialogResult) = (store, source, user, DialogResult.OK);
         _settings.Save();
     }
 }

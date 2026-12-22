@@ -36,13 +36,15 @@ partial class RegisterPage : Panel
     public RegisterPage(IReportStore store, string module)
     {
         var registers = Registers.All.Where(r => r.Module == module).ToArray();
-        (_store, _register, Dock, BackColor) = (store, registers[0], DockStyle.Fill, Page);
+        (_store, _register, Dock, Padding) = (store, registers[0], DockStyle.Fill, new Padding(S(24), S(14), S(24), S(20)));
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(4), S(2), S(6)) };
         // Docking runs from the last added control to the first, so the filling one goes in first.
-        Controls.Add(_table);
-        Controls.Add(Footer());
+        card.Controls.Add(_table);
+        card.Controls.Add(Footer());
+        card.Controls.Add(TabStrip(registers));
+        Controls.Add(card);
         Controls.Add(_message);
-        Controls.Add(CommandBar());
-        Controls.Add(TabStrip(registers));
+        Controls.Add(CommandBar(module));
         Controls.Add(_progress);
         ShowRows();
         Disposed += (_, _) =>
@@ -306,7 +308,7 @@ partial class RegisterPage : Panel
 
     Control TabStrip(Register[] registers)
     {
-        var strip = Ruled(new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(41) + 1, WrapContents = false, Padding = new Padding(S(10), 0, S(12), 0) }, DockStyle.Bottom);
+        var strip = Ruled(new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(44) + 1, WrapContents = false, Padding = new Padding(S(10), 0, S(12), 0) }, DockStyle.Bottom);
         var tabs = registers.ToDictionary(r => r, r => new TabButton(r.Title) { Checked = r == _register });
         foreach (var (register, tab) in tabs)
         {
@@ -321,9 +323,9 @@ partial class RegisterPage : Panel
         return strip;
     }
 
-    Control CommandBar()
+    Control CommandBar(string module)
     {
-        var bar = new Panel { Dock = DockStyle.Top, Height = S(54), Padding = new Padding(S(20), S(11), S(20), S(11)) };
+        var bar = new Panel { Dock = DockStyle.Top, Height = S(62), Padding = new Padding(0, S(8), 0, S(18)) };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false };
         foreach (var button in new[] { _add, _remove, _print, _undo, _save })
         {
@@ -350,13 +352,14 @@ partial class RegisterPage : Panel
         bar.Controls.Add(_state);
         bar.Controls.Add(new Field(_box) { Dock = DockStyle.Right, Width = S(260) });
         bar.Controls.Add(new Label { Text = "جستجو", ForeColor = Mute, Dock = DockStyle.Right, Width = TextWidth("جستجو", Body) + S(12), TextAlign = ContentAlignment.MiddleLeft });
+        bar.Controls.Add(new Label { Text = module, Font = Title, Dock = DockStyle.Right, Width = TextWidth(module, Title) + S(28), TextAlign = ContentAlignment.MiddleLeft });
         bar.Controls.Add(actions);
         return bar;
     }
 
     Control Footer()
     {
-        var bar = Ruled(new Panel { Dock = DockStyle.Bottom, Height = S(41), BackColor = Chrome, Padding = new Padding(S(12), S(4), S(20), S(4)) }, DockStyle.Top);
+        var bar = Ruled(new Panel { Dock = DockStyle.Bottom, Height = S(44), Padding = new Padding(S(12), S(4), S(20), S(4)) }, DockStyle.Top);
         (_newer.Dock, _older.Dock) = (DockStyle.Left, DockStyle.Left);
         _newer.Click += async (_, _) => await Turn(-Registers.PageSize);
         _older.Click += async (_, _) => await Turn(Registers.PageSize);
@@ -392,12 +395,10 @@ class PickForm : Form
         Controls.AddRange([_list, new Panel { Dock = DockStyle.Top, Height = S(8) }, new Field(box) { Dock = DockStyle.Top, Height = S(34) }, buttons]);
         (AcceptButton, CancelButton, ActiveControl) = (pick, cancel, box);
 
-        // Old data mixes Arabic and Persian letters and digits.
-        static string Key(string text) => Shamsi.Latin(text).Replace('ي', 'ی').Replace('ك', 'ک');
-        var keys = choices.Select(Key).ToList();
+        var keys = choices.Select(Shamsi.Key).ToList();
         void Filter()
         {
-            var words = Key(box.Text).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var words = Shamsi.Key(box.Text).Split(' ', StringSplitOptions.RemoveEmptyEntries);
             _list.BeginUpdate();
             _list.Items.Clear();
             _list.Items.AddRange(choices.Where((_, i) => words.All(w => keys[i].Contains(w, StringComparison.OrdinalIgnoreCase))).ToArray());
