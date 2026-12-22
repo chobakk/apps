@@ -110,8 +110,8 @@ class LoginForm : Form
         var box = new ComboBox { Text = value, FlatStyle = FlatStyle.Flat, RightToLeft = RightToLeft.No, MaxLength = 128, AccessibleName = caption };
         var fill = new ActionButton(button) { AccessibleName = $"{button} {caption}" };
         fill.SetBounds(0, S(_y + 22), S(80), S(36));
-        _fields.Controls.Add(fill);
         Row(caption, box, set, 88);
+        _fields.Controls.Add(fill);
         fill.Click += async (_, _) =>
         {
             List<string> found = [];
