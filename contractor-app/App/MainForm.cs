@@ -17,7 +17,7 @@ class MainForm : Form
     DailyReport _report;
     List<DaySummary> _days = [];
     DateOnly _lastDay;
-    bool _still, _dirty, _busy, _refused, _opened;
+    bool _still, _dirty, _busy, _refused, _opened, _theming;
     int _tab, _preload;
     History<DailyReport> _history = new(new());
 
@@ -308,6 +308,9 @@ class MainForm : Form
         {
             if (run != _preload || IsDisposed) return;
             if (_pages.ContainsKey(module) && (module != Daily || _opened)) continue;
+            // Clicks and keys come before the next page, else the window stands still until all pages are made.
+            await Task.Delay(50);
+            if (run != _preload || IsDisposed || _pages.ContainsKey(module) && (module != Daily || _opened)) continue;
             var page = PageOf(module);
             await (module == Daily ? RefreshDay() : (page as RegisterPage)?.Loaded ?? Task.CompletedTask);
             if (!page.IsDisposed) page.Visible = module == _module;
@@ -519,9 +522,12 @@ class MainForm : Form
     void SwitchTheme(bool dark)
     {
         // A register is loaded again, so its unsaved rows would be lost.
-        if (_page?.MayDiscard() == false) return;
+        if (_theming || _page?.MayDiscard() == false) return;
         _grid?.EndEdit();
+        // Windows handles waiting clicks while it changes the colours; a second change inside the first would run into it.
+        _theming = true;
         SetTheme(dark);
+        _theming = false;
         Settings.Current.Dark = dark;
         Settings.Current.Save();
         Render();
