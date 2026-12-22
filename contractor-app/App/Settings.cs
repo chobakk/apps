@@ -19,6 +19,9 @@ class Settings
     public string Database { get; set; } = "";
     public string User { get; set; } = "";
     public string Contractor { get; set; } = "";
+    public string Project { get; set; } = "";
+    public string Employer { get; set; } = "";
+    public string Company { get; set; } = "";
 
     /// <summary>The web service address, if it is safe to use. Passwords travel in the login call, so plain HTTP is accepted only for this computer.</summary>
     [JsonIgnore]

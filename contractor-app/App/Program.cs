@@ -18,6 +18,6 @@ static class Program
         _ = Task.Run(Updater.Download);
 
         using var login = new LoginForm();
-        if (login.ShowDialog() == DialogResult.OK) Application.Run(new MainForm(login.Store!, login.Source));
+        if (login.ShowDialog() == DialogResult.OK) Application.Run(new MainForm(login.Store!, login.Source, login.User));
     }
 }

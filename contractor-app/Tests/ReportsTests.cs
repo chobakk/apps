@@ -3,7 +3,7 @@ using ContractorApp.Core;
 public class ReportsTests
 {
     static readonly DateOnly Day = new(2026, 3, 10);
-    static readonly Heading Heading = new("Project", "Employer", "Contractor");
+    static readonly Letterhead Heading = new("Project", "Employer", "Contractor");
 
     static void Add(LocalStore store, string table, params (string Column, string Value)[] row)
     {

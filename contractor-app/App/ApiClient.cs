@@ -6,7 +6,7 @@ using ContractorApp.Core;
 
 namespace ContractorApp.App;
 
-class ApiClient(Uri address) : IReportStore
+class ApiClient(Uri address) : IReportStore, IAccount
 {
     record Token(string AccessToken);
 
@@ -30,6 +30,8 @@ class ApiClient(Uri address) : IReportStore
         Send<RowPage>(() => _http.GetAsync($"/api/tables/{table}?search={Uri.EscapeDataString(search)}&skip={skip}"));
     public Task<List<Choice>> GetChoices(string table) => Send<List<Choice>>(() => _http.GetAsync($"/api/tables/{table}/choices"));
     public Task SaveRows(string table, List<RowChange> changes) => Send<bool>(() => _http.PostAsJsonAsync($"/api/tables/{table}", changes, Rules.Json));
+
+    public Task ChangePassword(string oldPassword, string newPassword) => Send<bool>(() => _http.PostAsJsonAsync("/api/password", new PasswordChange(oldPassword, newPassword), Rules.Json));
 
     static async Task<T> Send<T>(Func<Task<HttpResponseMessage>> call, string unauthorized = "زمان ورود شما تمام شده است. برنامه را ببندید و دوباره وارد شوید.")
     {

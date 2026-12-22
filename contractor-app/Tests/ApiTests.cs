@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using ContractorApp.Core;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 public class ApiTests
@@ -42,6 +43,9 @@ public class ApiTests
         Assert.Equal(HttpStatusCode.TooManyRequests, (await http.PostAsJsonAsync("/api/login", new Login("demo", "demo"))).StatusCode);
     }
 
+    // The test server does not say by itself that a request made this way has a body.
+    class HasBody : IHttpRequestBodyDetectionFeature { public bool CanHaveBody => true; }
+
     [Fact]
     public async Task Wrong_passwords_for_one_account_lock_it_from_every_address()
     {
@@ -52,7 +56,8 @@ public class ApiTests
             var body = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Login(user, password), Rules.Json));
             return (await app.SendAsync(http =>
             {
-                (http.Request.Method, http.Request.Path, http.Request.ContentType, http.Request.ContentLength, http.Request.Body) = ("POST", "/api/login", "application/json", body.Length, new MemoryStream(body));
+                (http.Request.Method, http.Request.Scheme, http.Request.Path, http.Request.ContentType, http.Request.ContentLength, http.Request.Body) = ("POST", "https", "/api/login", "application/json", body.Length, new MemoryStream(body));
+                http.Features.Set<IHttpRequestBodyDetectionFeature>(new HasBody());
                 http.Connection.RemoteIpAddress = new IPAddress([10, 0, 0, (byte)from]);
             })).Response.StatusCode;
         }

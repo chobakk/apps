@@ -4,8 +4,8 @@ using static ContractorApp.App.Ui;
 
 namespace ContractorApp.App;
 
-/// <summary>A grid column. Set returns false when the typed value is not acceptable. A column without Set is read-only.</summary>
-record Column<T>(string Header, int Weight, Func<T, string> Get, Func<T, string, bool>? Set = null, IEnumerable<string>? Choices = null, bool Number = false, Func<T, int>? Total = null)
+/// <summary>A grid column. Columns with a Total get small minus and plus buttons. Tag draws the text on a warm (true) or cool (false) label. Set returns false when the typed value is not acceptable. A column without Set is read-only.</summary>
+record Column<T>(string Header, int Weight, Func<T, string> Get, Func<T, string, bool>? Set = null, IEnumerable<string>? Choices = null, bool Number = false, Func<T, int>? Total = null, Func<T, bool?>? Tag = null)
 {
     public static Column<T> Text(string header, int weight, Func<T, string> get, Action<T, string> set, IEnumerable<string>? choices = null) =>
         new(header, weight, get, (row, v) => { set(row, v.Trim()); return true; }, choices);
@@ -77,6 +77,44 @@ class EntryGrid : DataGridView
             if (columns[e.ColumnIndex].Number && e.RowIndex < rows.Count && e.Value as string == "۰")
                 e.CellStyle!.ForeColor = e.CellStyle.SelectionForeColor = Edge;
         };
+        // Minus is on the right, where a right-to-left reader starts.
+        bool HasSteps(int column, int row) => row >= 0 && row < rows.Count && column >= 0 && !grid.ReadOnly && columns[column] is { Total: not null, Set: not null };
+        grid.CellPainting += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.RowIndex >= rows.Count || e.ColumnIndex < 0) return;
+            if (columns[e.ColumnIndex].Tag?.Invoke(rows[e.RowIndex]) is { } warm)
+            {
+                e.Paint(e.CellBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.ContentForeground);
+                var text = $"{e.FormattedValue}";
+                var width = Math.Min(TextWidth(text, Small) + S(18), e.CellBounds.Width - S(6));
+                var label = new Rectangle(e.CellBounds.Right - width - S(8), e.CellBounds.Y + (e.CellBounds.Height - S(24)) / 2, width, S(24));
+                Box(e.Graphics!, label, warm ? WarmPage : CoolPage, warm ? WarmPage : CoolPage, 24);
+                Ui.Text(e.Graphics!, text, Small, label, warm ? Warm : Cool);
+                e.Handled = true;
+            }
+            else if (HasSteps(e.ColumnIndex, e.RowIndex))
+            {
+                e.Paint(e.CellBounds, DataGridViewPaintParts.All);
+                foreach (var plus in new[] { false, true })
+                {
+                    var button = new Rectangle(plus ? e.CellBounds.X + S(5) : e.CellBounds.Right - S(27), e.CellBounds.Y + (e.CellBounds.Height - S(22)) / 2, S(22), S(22));
+                    Box(e.Graphics!, button, Page, Line, 10);
+                    Ui.Text(e.Graphics!, plus ? "+" : "\u2212", Body, button, Mute);
+                }
+                e.Handled = true;
+            }
+        };
+        grid.CellMouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left || !HasSteps(e.ColumnIndex, e.RowIndex)) return;
+            var step = e.X < S(30) ? 1 : e.X > grid.Columns[e.ColumnIndex].Width - S(30) ? -1 : 0;
+            if (step == 0 || !grid.EndEdit()) return;
+            var (column, row) = (columns[e.ColumnIndex], rows[e.RowIndex]);
+            if (!column.Set!(row, $"{Math.Max(0, column.Total!(row) + step)}")) return;
+            grid.InvalidateCell(e.ColumnIndex, e.RowIndex);
+            if (totals) grid.InvalidateRow(rows.Count);
+            grid.Edited?.Invoke();
+        };
         grid.RowCount = rows.Count + (totals ? 1 : 0);
         if (!totals) return grid;
 
@@ -90,12 +128,12 @@ class EntryGrid : DataGridView
     {
         (Dock, VirtualMode, DoubleBuffered) = (DockStyle.Fill, true, true);
         (AllowUserToAddRows, AllowUserToDeleteRows, AllowUserToResizeRows, RowHeadersVisible, MultiSelect) = (false, false, false, false, false);
-        (BorderStyle, CellBorderStyle, ColumnHeadersBorderStyle) = (BorderStyle.None, DataGridViewCellBorderStyle.Single, DataGridViewHeaderBorderStyle.Single);
+        (BorderStyle, CellBorderStyle, ColumnHeadersBorderStyle) = (BorderStyle.None, DataGridViewCellBorderStyle.SingleHorizontal, DataGridViewHeaderBorderStyle.Single);
         (BackgroundColor, GridColor, EnableHeadersVisualStyles) = (Page, Line, false);
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-        ColumnHeadersHeight = S(32);
-        RowTemplate.Height = S(32);
+        ColumnHeadersHeight = S(36);
+        RowTemplate.Height = S(36);
         DefaultCellStyle = Style(Page, Ink, Pick);
         ColumnHeadersDefaultCellStyle = Style(Head, Mute, Head);
         // Right-to-left cells leave their bottom corner pixel unpainted, which shows as black dots.
@@ -114,7 +152,7 @@ class EntryGrid : DataGridView
     };
 }
 
-/// <summary>The side list: thirty days, newest first, with report number and headcount.</summary>
+/// <summary>The list under the date: thirty days, newest first, with report number and headcount.</summary>
 class DayList : EntryGrid
 {
     public const int Length = 30;
@@ -126,10 +164,8 @@ class DayList : EntryGrid
 
     public DayList()
     {
-        (ReadOnly, SelectionMode, CellBorderStyle, BackgroundColor) = (true, DataGridViewSelectionMode.FullRowSelect, DataGridViewCellBorderStyle.SingleHorizontal, Chrome);
-        DefaultCellStyle = Style(Chrome, Ink, Pick);
-        ColumnHeadersDefaultCellStyle = Style(Chrome, Mute, Chrome);
-        ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+        (ReadOnly, SelectionMode, CellBorderStyle, BackgroundColor) = (true, DataGridViewSelectionMode.FullRowSelect, DataGridViewCellBorderStyle.SingleHorizontal, Page);
+        (RowTemplate.Height, ColumnHeadersHeight) = (S(30), S(30));
         foreach (var (header, weight) in new[] { ("روز", 20), ("", 27), ("شماره", 34), ("نفرات", 19) })
             Columns.Add(new DataGridViewTextBoxColumn { HeaderText = header, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable });
         CellValueNeeded += (_, e) =>

@@ -13,10 +13,10 @@ public record Sheet(string Title, string Subtitle, (string Title, int Weight)[] 
     public bool English { get; init; }
 }
 
-public record Heading(string Project, string Employer, string Contractor);
+public record Letterhead(string Project, string Employer, string Contractor);
 
 /// <summary>What the user asks for. A report uses either the period and the filter, or the invoice and the heading.</summary>
-public record Ask(DateOnly From, DateOnly To, string Filter, int InvoiceId, Heading Heading);
+public record Ask(DateOnly From, DateOnly To, string Filter, int InvoiceId, Letterhead Heading);
 
 /// <summary>OfficeOnly reports read registers, which contractors cannot open.</summary>
 public record ReportKind(string Title, bool Invoice, bool OfficeOnly, Func<IReportStore, Ask, Task<Sheet>> Make);
@@ -121,7 +121,7 @@ public static class Reports
     }
 
     record InvoiceItem(string Discipline, string Chapter, string ChapterName, string Code, string Name, string Uom, decimal Qty, decimal Price);
-    record InvoiceData(Heading Heading, Func<string, string> Of, List<InvoiceItem> Items, List<InvoiceLine> Lines)
+    record InvoiceData(Letterhead Heading, Func<string, string> Of, List<InvoiceItem> Items, List<InvoiceLine> Lines)
     {
         public string No => Of("InvoiceNo");
         public decimal Before => Lines.Sum(l => l.Value(l.Now) - l.Value(l.This));
