@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using ContractorApp.Core;
 using static ContractorApp.App.Ui;
 
@@ -446,11 +447,22 @@ class EntryGrid : DataGridView
         Settings.Current.Save();
     }
 
+    bool _painting;
+
+    /// <summary>In a right-to-left cell the number in front of a Latin code, as in 1071-PI-SIC, would be drawn behind it. The mark is only painted, so it never gets into the data or the clipboard.</summary>
+    protected override void OnCellFormatting(DataGridViewCellFormattingEventArgs e)
+    {
+        base.OnCellFormatting(e);
+        if (_painting && e is { RowIndex: >= 0, Value: string text } && Columns[e.ColumnIndex] is DataGridViewTextBoxColumn && Regex.IsMatch(text, @"^\P{L}*\d\P{L}*[A-Za-z]")) e.Value = "\u200E" + text;
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         // While it is disposed, the closing text box makes the grid paint once more, already without its scroll bars.
         if (VerticalScrollBar == null) return;
-        base.OnPaint(e);
+        _painting = true;
+        try { base.OnPaint(e); }
+        finally { _painting = false; }
         if (SortMark is var (column, down) && GetCellDisplayRectangle(column, -1, true) is { Width: > 0 } header)
         {
             var (x, y, size) = (header.X + header.Width / 2, header.Y + S(2), S(4));
