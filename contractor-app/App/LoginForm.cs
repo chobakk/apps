@@ -32,17 +32,18 @@ class LoginForm : Form
         void Place(Control c, int y, int height) { c.SetBounds(S(32), S(y), S(336), S(height)); Controls.Add(c); }
         Controls.Add(new Drawing((g, r) =>
         {
+            DrawShed(g, new Rectangle(S(16), S(8), S(116), r.Height - S(8)), Color.FromArgb(90, Strong));
             DrawLogo(g, new Rectangle(r.Right - S(80), S(20), S(48), S(48)));
             Ui.Text(g, "سامانه پیمانکاران", Title, new Rectangle(S(32), S(20), r.Width - S(124), S(48)), NavInk, TextFormatFlags.Right);
-        }) { Dock = DockStyle.Top, Height = S(88), BackColor = Nav, AccessibleName = "سامانه پیمانکاران" });
+        }) { Dock = DockStyle.Top, Height = S(88), BackColor = Dark ? Nav : Ui.Pick, AccessibleName = "سامانه پیمانکاران" });
         Place(_modes, 104, 41);
         Place(_fields, 162, 268);
         Place(_error, 432, 48);
         Place(_enter, 482, 38);
         Place(_test, 482, 38);
         _test.Width = TextWidth(_test.Text, Bold) + S(32);
-        _sample.SetBounds(S(400) - S(32) - _sample.Width, S(530), _sample.Width, S(30));
-        _setup.SetBounds(S(32), S(530), _setup.Width, S(30));
+        _sample.SetBounds(S(200), S(528), S(171), S(32));
+        _setup.SetBounds(S(29), S(528), S(171), S(32));
         Controls.AddRange(_sample, _setup);
         AcceptButton = _enter;
         ShowWhole(this, () => Task.CompletedTask);
@@ -106,8 +107,8 @@ class LoginForm : Form
     {
         var box = new ComboBox { Text = value, FlatStyle = FlatStyle.Flat, RightToLeft = RightToLeft.No, MaxLength = 128, AccessibleName = caption };
         var fill = new ActionButton(button) { AccessibleName = $"{button} {caption}" };
-        fill.SetBounds(0, S(_y + 22), S(80), S(36));
-        Row(caption, box, set, 88);
+        fill.SetBounds(0, S(_y + 22), S(100), S(36));
+        Row(caption, box, set, 108);
         _fields.Controls.Add(fill);
         fill.Click += async (_, _) =>
         {
