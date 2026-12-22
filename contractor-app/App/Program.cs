@@ -17,7 +17,14 @@ static class Program
 
         _ = Task.Run(Updater.Download);
 
-        using var login = new LoginForm();
-        if (login.ShowDialog() == DialogResult.OK) Application.Run(new MainForm(login.Store!, login.Source, login.User));
+        // Signing out comes back to the login screen; closing either window ends the program.
+        for (var again = true; again;)
+        {
+            using var login = new LoginForm();
+            if (login.ShowDialog() != DialogResult.OK) return;
+            using var main = new MainForm(login.Store!, login.Source, login.User);
+            Application.Run(main);
+            again = main.SignedOut;
+        }
     }
 }

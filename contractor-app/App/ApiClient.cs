@@ -33,7 +33,7 @@ class ApiClient(Uri address) : IReportStore, IAccount
 
     public Task ChangePassword(string oldPassword, string newPassword) => Send<bool>(() => _http.PostAsJsonAsync("/api/password", new PasswordChange(oldPassword, newPassword), Rules.Json));
 
-    static async Task<T> Send<T>(Func<Task<HttpResponseMessage>> call, string unauthorized = "زمان ورود شما تمام شده است. برنامه را ببندید و دوباره وارد شوید.")
+    static async Task<T> Send<T>(Func<Task<HttpResponseMessage>> call, string unauthorized = "زمان ورود شما تمام شده است. از منوی کناری «خروج و تغییر کاربر» را بزنید و دوباره وارد شوید.")
     {
         try
         {

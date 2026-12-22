@@ -34,6 +34,8 @@ class MainForm : Form
     RegisterPage? _page;
     Control _side = null!;
 
+    public bool SignedOut { get; private set; }
+
     public MainForm(IReportStore store, string source, string user)
     {
         (_store, _source, _user, _lastDay, _report) = (store, source, user, _today, new DailyReport { ReportDate = _today });
@@ -44,7 +46,7 @@ class MainForm : Form
         MinimumSize = new Size(Math.Min(S(1180), screen.Width), Math.Min(S(680), screen.Height));
         Render();
         Shown += async (_, _) => await Open(_today);
-        FormClosing += (_, e) => e.Cancel = _busy || !MayLeave();
+        FormClosing += (_, e) => e.Cancel = !SignedOut && (_busy || !MayLeave());
     }
 
     /// <summary>A contractor signed in to the web service.</summary>
@@ -287,7 +289,7 @@ class MainForm : Form
             modules.Controls.Add(module);
         }
 
-        var user = new Card { Dock = DockStyle.Bottom, Height = S(_store is IAccount ? 148 : 114), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
+        var user = new Card { Dock = DockStyle.Bottom, Height = S(_store is IAccount ? 178 : 144), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = NavHigh };
         void Action(string text, Action click)
         {
@@ -296,7 +298,8 @@ class MainForm : Form
             actions.Controls.Add(label);
         }
         Action(Ui.Dark ? "پوسته روشن" : "پوسته تیره", () => BeginInvoke(() => SwitchTheme(!Ui.Dark)));
-        if (_store is IAccount account) Action("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) Reopen(); });
+        if (_store is IAccount account) Action("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) SignOut(); });
+        Action("خروج و تغییر کاربر", () => { if (!_busy && MayLeave()) SignOut(); });
         user.Controls.Add(actions);
         user.Controls.Add(new Drawing((g, r) =>
         {
@@ -317,11 +320,11 @@ class MainForm : Form
         return side;
     }
 
-    /// <summary>The old password no longer opens connections, so the program starts again at the login screen.</summary>
-    void Reopen()
+    /// <summary>Back to the login screen. The caller has already asked about unsaved changes.</summary>
+    void SignOut()
     {
-        _dirty = false;
-        Application.Restart();
+        SignedOut = true;
+        Close();
     }
 
     void SwitchTheme(bool dark)
