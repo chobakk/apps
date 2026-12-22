@@ -57,11 +57,12 @@ class EntryGrid : DataGridView
             // Not a data source: rows measured before the grid is on screen would never find their text in one, and stay blank.
             if (column is DataGridViewComboBoxColumn list) list.Items.AddRange([.. choices[i]!]);
             (column.HeaderText, column.FillWeight, column.ReadOnly, column.SortMode) = (c.Header, c.Weight, c.Set == null, DataGridViewColumnSortMode.NotSortable);
-            grid.Columns.Add(column);
             // Dates, numbers and codes cannot wrap, so the longest one has to fit; only very long ones, such as file paths, are cut. A label has round ends, a count has the minus and the plus.
             var longest = rows.SelectMany(r => c.Get(r).Split((char[]?)null)).Distinct().OrderByDescending(word => word.Length).Take(10).Append("").Max(word => TextWidth(word, Bold));
             var width = c is { Total: not null, Set: not null } ? S(84) : Math.Min(longest + S(c.Tag != null ? 28 : 16), S(170));
-            column.MinimumWidth = Math.Max(column.MinimumWidth, width);
+            // Before the column is in the table: there it would change the proportions, and make the window of the table before all columns are known.
+            column.MinimumWidth = width;
+            grid.Columns.Add(column);
         }
 
         var typed = "";
@@ -249,7 +250,7 @@ class EntryGrid : DataGridView
     protected override void OnColumnAdded(DataGridViewColumnEventArgs e)
     {
         // A header wraps between its words, never inside one.
-        e.Column.MinimumWidth = e.Column.HeaderText.Split(' ').Max(word => TextWidth(word, Small)) + S(16);
+        e.Column.MinimumWidth = Math.Max(e.Column.MinimumWidth, e.Column.HeaderText.Split(' ').Max(word => TextWidth(word, Small)) + S(16));
         base.OnColumnAdded(e);
     }
 
