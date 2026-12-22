@@ -54,6 +54,15 @@ public static class Print
             {Grid([("ردیف", 5), .. register.Columns.Select(c => (c.Title, Math.Max(c.Weight, 6)))], displayRows.Select((r, i) => (string[])[Number(i + 1), .. r]))}
             """);
 
+    public static string Sheet(Sheet sheet, string? font = null) =>
+        Page(sheet.Title, sheet.Columns.Length > 3 ? "landscape" : "portrait", font, $"""
+            <h1>{Text(sheet.Title)}</h1>
+            <p>{Text(sheet.Subtitle)}</p>
+            {string.Concat(sheet.Facts.Chunk(3).Select(row => $"<table class=\"facts\"><tr>{string.Concat(row.Select(f => $"<td><small>{Text(f.Name)}</small>{Text(f.Value)}</td>"))}</tr></table>"))}
+            {Grid(sheet.Columns, sheet.Rows, sheet.Sums)}
+            {(sheet.Signs.Length == 0 ? "" : $"<table class=\"signs\"><tr>{string.Concat(sheet.Signs.Select(s => $"<td>{Text(s)}</td>"))}</tr></table>")}
+            """, sheet.English);
+
     static string Text(string value) => WebUtility.HtmlEncode(value);
     static string Number(decimal value) => Shamsi.Digits(value.ToString("#,0.####"));
 
@@ -68,15 +77,15 @@ public static class Print
         static string Line(string[] cells, string kind) => $"<tr{kind}>{string.Concat(cells.Select(c => $"<td>{Text(c)}</td>"))}</tr>\n";
     }
 
-    static string Page(string title, string orientation, string? font, string body) => $$"""
+    static string Page(string title, string orientation, string? font, string body, bool english = false) => $$"""
         <!DOCTYPE html>
-        <html lang="fa" dir="rtl">
+        <html {{(english ? "lang=\"en\" dir=\"ltr\"" : "lang=\"fa\" dir=\"rtl\"")}}>
         <head>
         <meta charset="utf-8">
         <title>{{Text(title)}}</title>
         <style>
         {{(font == null ? "" : $"@font-face {{ font-family: Vazirmatn; src: url(data:font/ttf;base64,{font}); }}")}}
-        @page { size: A4 {{orientation}}; margin: 12mm 10mm 14mm; @bottom-center { content: counter(page, persian) " از " counter(pages, persian); font: 8pt Tahoma, sans-serif; } }
+        @page { size: A4 {{orientation}}; margin: 12mm 10mm 14mm; @bottom-center { content: {{(english ? "counter(page) \" / \" counter(pages)" : "counter(page, persian) \" از \" counter(pages, persian)")}}; font: 8pt Tahoma, sans-serif; } }
         * { box-sizing: border-box; }
         body { margin: 0; font: 8pt/1.35 Vazirmatn, Tahoma, sans-serif; color: #000; background: #fff; }
         h1 { margin: 0 0 3mm; font-size: 14pt; text-align: center; }
@@ -86,7 +95,7 @@ public static class Print
         thead { display: table-header-group; }
         tr { break-inside: avoid; }
         /* Latin codes inside a Persian page keep their own reading direction. */
-        th, td { border: .5pt solid #000; padding: .6mm 1mm; text-align: right; vertical-align: top; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+        th, td { border: .5pt solid #000; padding: .6mm 1mm; text-align: start; vertical-align: top; overflow-wrap: anywhere; unicode-bidi: plaintext; }
         thead th, .sum td { border-width: 1pt .5pt; font-weight: bold; }
         .wide { font-size: 7pt; }
         .facts small { display: block; font-size: 7.5pt; }

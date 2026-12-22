@@ -43,6 +43,25 @@ public class ApiTests
     }
 
     [Fact]
+    public async Task Wrong_passwords_for_one_account_lock_it_from_every_address()
+    {
+        using var factory = new WebApplicationFactory<Program>();
+        var app = factory.Server;
+        async Task<int> Try(int from, string user, string password)
+        {
+            var body = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Login(user, password), Rules.Json));
+            return (await app.SendAsync(http =>
+            {
+                (http.Request.Method, http.Request.Path, http.Request.ContentType, http.Request.ContentLength, http.Request.Body) = ("POST", "/api/login", "application/json", body.Length, new MemoryStream(body));
+                http.Connection.RemoteIpAddress = new IPAddress([10, 0, 0, (byte)from]);
+            })).Response.StatusCode;
+        }
+        for (var i = 1; i <= 10; i++) Assert.Equal(401, await Try(i, i % 2 == 0 ? "demo" : "DEMO", "wrong"));
+        Assert.Equal(429, await Try(99, "demo", "demo"));
+        Assert.Equal(401, await Try(98, "other", "wrong"));
+    }
+
+    [Fact]
     public async Task Saves_lists_and_refuses_an_outdated_copy()
     {
         var http = await LoggedIn();

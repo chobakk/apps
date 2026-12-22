@@ -50,4 +50,7 @@ public static class Shamsi
             '٫' => '.',
             _ => c,
         }));
+
+    /// <summary>For comparing and searching: old data mixes Arabic and Persian letters and digits.</summary>
+    public static string Key(string text) => Latin(text).Replace('ي', 'ی').Replace('ك', 'ک');
 }
