@@ -216,6 +216,22 @@ public class ContractorTests : OldDatabase
         Assert.Equal("Alpha", (await All(As(null), "Tbl_DCC"))[0].Values[7]);
         Assert.Equal(HttpStatusCode.BadRequest, (await alpha.PostAsJsonAsync("/api/tables/Tbl_DCC", new RowChange?[] { null })).StatusCode);
 
+        // Blocking, and every other change of a login, ends what it signed in to before; a later sign-in works.
+        await using (var old = new OldSystem(To(_new)))
+        {
+            await old.SetActive(third, false);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await alpha.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await office.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
+            await old.SetActive(third, true);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await alpha.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
+            alpha = await Client(third + " ", "password-2");
+            Assert.Equal(HttpStatusCode.OK, (await alpha.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
+            await old.SaveUser(third, "password-2", "Beta");
+            Assert.Equal(HttpStatusCode.Unauthorized, (await alpha.GetAsync("/api/tables/Tbl_DCC")).StatusCode);
+        }
+        foreach (var name in new[] { "sa", "SA ", new string('q', 200) })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await app.CreateClient().PostAsJsonAsync("/api/login", new Login(name, "Wrong-pass-1"))).StatusCode);
+
         await Sql(_new, "DELETE App_UserContractor");
         Assert.Equal(HttpStatusCode.BadRequest, (await app.CreateClient().PostAsJsonAsync("/api/login", new Login(third, "password-2"))).StatusCode);
     }
