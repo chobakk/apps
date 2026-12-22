@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -136,7 +137,7 @@ public class LocalStore : IReportStore
     {
         var labels = by.Ref == null ? [] : GetChoices(by.Ref).Result.ToDictionary(c => $"{c.Id}", c => c.Label);
         // Numbers by value; dates are stored as yyyy-MM-dd, which sorts as text.
-        var sorted = rows.OrderBy(r => by.Ref == null && Registers.TryParse(by, r.Values[at], out var v) && v is int or decimal ? Convert.ToDecimal(v) : decimal.MinValue)
+        var sorted = rows.OrderBy(r => by is { Ref: null, Kind: Kind.Int or Kind.Decimal } && decimal.TryParse(r.Values[at], NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? number : decimal.MinValue)
             .ThenBy(r => labels.GetValueOrDefault(r.Values[at], r.Values[at]), StringComparer.OrdinalIgnoreCase).ToList();
         if (down) sorted.Reverse();
         return sorted;

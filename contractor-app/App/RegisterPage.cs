@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using ContractorApp.Core;
 using static ContractorApp.App.Ui;
@@ -22,8 +23,8 @@ partial class RegisterPage : Panel, IShortcuts
     readonly Label _count = new() { Dock = DockStyle.Fill, ForeColor = Mute, TextAlign = ContentAlignment.MiddleLeft };
     readonly TextBox _box = new() { BorderStyle = BorderStyle.None, AccessibleName = "جستجو", MaxLength = 100 };
     readonly System.Windows.Forms.Timer _typing = new() { Interval = 500 };
-    readonly ActionButton _add = new("افزودن ردیف"), _remove = new("حذف ردیف"), _print = new("چاپ"), _excel = new("خروجی اکسل"), _undo = new("لغو تغییرات"), _save = new("ذخیره", Look.Primary);
-    readonly ActionButton _newer = new("جدیدتر", Look.Quiet), _older = new("قدیمی‌تر", Look.Quiet);
+    readonly ActionButton _add = new("افزودن ردیف"), _remove = new("حذف ردیف"), _print = new("چاپ"), _undo = new("لغو تغییرات"), _save = new("ذخیره", Look.Primary);
+    readonly ActionButton _newer = new("جدیدتر", Look.Quiet), _older = new("قدیمی‌تر", Look.Quiet), _excel = new("خروجی اکسل", Look.Quiet);
 
     Register _register;
     EntryGrid _grid = null!;
@@ -254,8 +255,7 @@ partial class RegisterPage : Panel, IShortcuts
         {
             var cols = _register.Columns.Index().Where(c => _grid.Columns[c.Index].Visible).ToList();
             var rows = await _store.GetAllRows(_register.Name, _search, _sort);
-            ExcelFile.Save(this, _register.Title, [.. cols.Select(c => (c.Item.Title, c.Item.Weight))], rows.ConvertAll(r => cols.Select(c => c.Item.Ref == null && Registers.TryParse(c.Item, r.Values[c.Index], out var value) && value is int or decimal
-                ? Convert.ToDecimal(value) : (object)Show(c.Item, r.Values[c.Index])).ToArray()));
+            ExcelFile.Save(this, _register.Title, [.. cols.Select(c => (c.Item.Title, c.Item.Weight))], rows.ConvertAll(r => cols.Select(c => Amount(c.Item, r.Values[c.Index]) is { } number ? number : (object)Show(c.Item, r.Values[c.Index])).ToArray()));
         }
         catch (StoreException e) { ShowMessage(e.Message); }
         finally { (_saving, Enabled, _progress.Visible) = (false, true, false); }
@@ -327,12 +327,15 @@ partial class RegisterPage : Panel, IShortcuts
 
     Dictionary<string, string> Labels(string table) => _labels?.GetValueOrDefault(table) ?? [];
 
+    /// <summary>Computed totals may be larger than what can be typed.</summary>
+    static decimal? Amount(Col col, string value) => col is { Ref: null, Kind: Kind.Int or Kind.Decimal } && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? number : null;
+
     string Show(Col col, string value) => value == "" ? "" : col.Ref != null ? Labels(col.Ref).GetValueOrDefault(value) ?? Code(value)
+        : Amount(col, value) is { } number ? Shamsi.Digits($"{number:#,0.##}")
         : !Registers.TryParse(col, value, out var parsed) ? value : parsed switch
         {
             DateOnly { Year: > 622 } date => Shamsi.Short(date),
             bool yes => yes ? "بله" : "خیر",
-            int or decimal => Shamsi.Digits($"{parsed:#,0.##}"),
             _ => value,
         };
 
@@ -433,7 +436,7 @@ partial class RegisterPage : Panel, IShortcuts
     {
         var bar = new Panel { Dock = DockStyle.Top, Height = S(62), Padding = new Padding(0, S(8), 0, S(18)) };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false };
-        foreach (var button in new[] { _add, _remove, _print, _excel, _undo, _save })
+        foreach (var button in new[] { _add, _remove, _print, _undo, _save })
         {
             button.Margin = new Padding(0, 0, S(8), 0);
             actions.Controls.Add(button);
@@ -467,10 +470,11 @@ partial class RegisterPage : Panel, IShortcuts
     Control Footer()
     {
         var bar = Ruled(new Panel { Dock = DockStyle.Bottom, Height = S(44), Padding = new Padding(S(12), S(4), S(20), S(4)) }, DockStyle.Top);
-        (_newer.Dock, _older.Dock) = (DockStyle.Left, DockStyle.Left);
+        (_newer.Dock, _older.Dock, _excel.Dock) = (DockStyle.Left, DockStyle.Left, DockStyle.Left);
         _newer.Click += async (_, _) => await Turn(-Registers.PageSize);
         _older.Click += async (_, _) => await Turn(Registers.PageSize);
         bar.Controls.Add(_count);
+        bar.Controls.Add(_excel);
         bar.Controls.Add(_newer);
         bar.Controls.Add(_older);
         return bar;

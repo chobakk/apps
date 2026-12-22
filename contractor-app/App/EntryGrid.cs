@@ -225,6 +225,21 @@ class EntryGrid : DataGridView
         DataError += (_, e) => e.ThrowException = false;
     }
 
+    /// <summary>A block of cells pasted while a cell is being typed in is meant for the table, not for that one cell.</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keys)
+    {
+        if (keys != (Keys.Control | Keys.V) || !IsCurrentCellInEditMode || !Block() || !EndEdit()) return base.ProcessCmdKey(ref msg, keys);
+        Focus();
+        OnKeyDown(new KeyEventArgs(keys));
+        return true;
+
+        static bool Block()
+        {
+            try { return Clipboard.GetText().TrimEnd('\r', '\n').AsSpan().ContainsAny('\t', '\n'); }
+            catch (ExternalException) { return false; }
+        }
+    }
+
     protected static DataGridViewCellStyle Style(Color back, Color ink, Color selected) => new()
     {
         BackColor = back, ForeColor = ink, SelectionBackColor = selected, SelectionForeColor = ink, Font = Body,
