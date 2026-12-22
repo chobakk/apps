@@ -23,6 +23,8 @@ class Settings
     public string Project { get; set; } = "";
     public string Employer { get; set; } = "";
     public string Company { get; set; } = "";
+    /// <summary>Column widths the user has dragged, by the headers of the table.</summary>
+    public Dictionary<string, float[]> Widths { get; set; } = [];
 
     /// <summary>The main window as it was closed.</summary>
     public string Page { get; set; } = "";

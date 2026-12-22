@@ -367,12 +367,9 @@ partial class RegisterPage : Panel, IShortcuts
         }, col.Ref != null ? Labels(col.Ref).Values : col.Kind == Kind.Bool ? ["بله", "خیر"] : _register.Open && col.Name == _register.Owner ? _lookups.Contractors : null, col.Ref == null && col.Kind is Kind.Int or Kind.Decimal)).ToArray());
         foreach (var (i, col) in cols.Index())
         {
-            // Below this width the table scrolls sideways instead of squeezing the columns.
-            _grid.Columns[i].MinimumWidth = Math.Max(TextWidth(col.Title, Body) + S(24), S(col.Weight * 9));
             // A contractor owns every row on the screen.
             if (!_lookups.Office && col.Name == _register.Owner && col is { Ref: null } or { Ref: Registers.Contractors }) _grid.Columns[i].Visible = false;
-            _grid.Columns[i].SortMode = DataGridViewColumnSortMode.Programmatic;
-            if (_sort.TrimStart('-') == col.Name) _grid.Columns[i].HeaderCell.SortGlyphDirection = _sort[0] == '-' ? SortOrder.Descending : SortOrder.Ascending;
+            if (_sort.TrimStart('-') == col.Name) _grid.SortMark = (i, _sort[0] == '-');
             if (col.Kind == Kind.Text && _grid.Columns[i] is DataGridViewTextBoxColumn column) column.MaxInputLength = col.Size;
         }
         _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left) await Sort(cols[e.ColumnIndex]); };

@@ -44,7 +44,7 @@ class MainForm : Form
         (Icon, RightToLeft, Font, StartPosition) = (AppIcon, RightToLeft.Yes, Body, FormStartPosition.CenterScreen);
         var screen = Screen.PrimaryScreen!.WorkingArea.Size;
         Size = new Size(Math.Min(S(1400), screen.Width), Math.Min(S(880), screen.Height));
-        MinimumSize = new Size(Math.Min(S(1180), screen.Width), Math.Min(S(680), screen.Height));
+        MinimumSize = new Size(Math.Min(S(1340), screen.Width), Math.Min(S(680), screen.Height));
         // Only where a screen still is: a second one may have been unplugged.
         if (Settings.Current.Window is [var x, var y, var width, var height] && new Rectangle(x, y, width, height) is var last && Screen.AllScreens.Any(s => s.WorkingArea.Contains(x + width / 2, y + S(15))))
             (StartPosition, Bounds) = (FormStartPosition.Manual, last);
@@ -553,7 +553,7 @@ class MainForm : Form
 
     Control CheckCard()
     {
-        var card = new Card { Dock = DockStyle.Left, Width = S(270), Padding = new Padding(S(16), S(10), S(16), S(10)) };
+        var card = new Card { Dock = DockStyle.Left, Width = S(244), Padding = new Padding(S(16), S(10), S(16), S(10)) };
         card.Controls.Add(_checks = new Drawing((g, r) =>
         {
             Ui.Text(g, "آماده ارسال؟", Heading, r with { Height = S(24) }, Ink, TextFormatFlags.Right);
@@ -618,7 +618,7 @@ class MainForm : Form
         }
 
         var number = new TextBox { Text = _report.ReportNo, MaxLength = 20, BorderStyle = BorderStyle.None };
-        _number = Add("شماره گزارش", 108, number);
+        _number = Add("شماره", 108, number);
         number.TextChanged += (_, _) => { _report.ReportNo = number.Text; _number.Invalid = false; Touch(number); };
         var shift = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
         shift.Items.AddRange(Shifts.Prepend("").Append(weather.WorkShift).Distinct().ToArray());
