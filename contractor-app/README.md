@@ -29,6 +29,7 @@ Every person has a SQL Server login in the role `app_office` or `app_contractor`
 The office sees everything. A contractor sees, adds, changes and deletes only their own rows, in the daily report and in the registers marked `Open` in `Registers.cs` (goods received, goods lent, invoices with their lines and take-off, fit-up, welds, welders, documents).
 
 - `SqlStore` puts this limit into every query, whatever the caller asks for. Logins in `app_contractor` have no right on any table: they only prove the password to the web service, which looks up their contractor in `App_UserContractor`. So contractors always sign in with اینترنت, also inside the office.
+- Blocking someone, or giving them another password, role or contractor, ends their internet sign-ins at once (`App_AccessChange`). A database from an earlier version gets that table with the next import, saved user or blocked account; the web service refuses to work until then.
 - A row belongs to the contractor named in it (`Owner` in `Registers.cs`). Tables of the old system without such a column get it from `App_Owner`. Rows brought over from the old system without a name stay with the office until someone there fills in the پیمانکار column.
 - On a day shared by several contractors, the first report sets the report number and weather and only the office changes them later. Notes are for the office only.
 

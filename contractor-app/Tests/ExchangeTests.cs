@@ -107,7 +107,9 @@ public class ExchangeTests : IDisposable
                  {
                      Json($"[{day},{day}]"), Json("""[{"reportDate":"2026-04-02","reportNo":"T"}]"""), Json("[null]"), Json("null"),
                      Json("""[{"reportDate":"2026-03-02","reportNo":null}]"""), Json("""[{"reportDate":"2026-03-02","narratives":[null]}]"""),
-                     Json("[]", """{"jobTitles":[]}"""), Json("[]", "null"), Json("[]").Replace("2026-03-01", "0001-01-01"), Json("[]").Replace("\"x\"", "\"\""), "null", "{}", "",
+                     Json("[]", """{"jobTitles":[]}"""), Json("[]", "null"), Json("[]").Replace("2026-03-01", "0001-01-01"), Json("[]").Replace("\"x\"", "\"\""), "null",
+                     Json("[]").Replace("\"reports\":[]", "\"reports\":[],\"tables\":{\"Tbl_DCC\":[{\"key\":\"1\",\"values\":[\"a\"]}]},\"columns\":{\"Tbl_DCC\":null}"),
+                     Json($"[{{\"reportDate\":\"2026-03-02\",\"reportNo\":\"T\",\"manPower\":[{string.Join(',', Enumerable.Repeat("{}", Rules.MaxLines + 1))}]}}]"), "{}", "",
                  })
             Assert.Throws<StoreException>(() => Exchange.Read(Raw(bad)));
         foreach (var other in new[] { "", "\n", "PK\n", "CONTRACTOR-REPORT\n", "CONTRACTOR-REPORT 1\n{}" })

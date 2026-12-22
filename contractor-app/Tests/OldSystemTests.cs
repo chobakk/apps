@@ -150,7 +150,7 @@ public class OldSystemTests : OldDatabase
     public async Task Database_of_an_earlier_version_is_brought_up_to_date()
     {
         await Import();
-        await Sql(_new, "DROP TABLE App_Owner; DROP TABLE App_UserContractor; GRANT SELECT, INSERT, UPDATE, DELETE ON Tbl_Narrative TO app_contractor; INSERT Tbl_Contractor (ConName) VALUES ('c')");
+        await Sql(_new, "DROP TABLE App_Owner; DROP TABLE App_UserContractor; DROP TABLE App_AccessChange; GRANT SELECT, INSERT, UPDATE, DELETE ON Tbl_Narrative TO app_contractor; INSERT Tbl_Contractor (ConName) VALUES ('c')");
         await using var old = new OldSystem(To(_new));
         for (var i = 0; i < 2; i++) await old.SaveUser(_user, "password-1", "c");
         await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT * FROM Tbl_Narrative", _user, "password-1"));

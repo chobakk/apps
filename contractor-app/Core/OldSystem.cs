@@ -149,6 +149,7 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             }
             await Exec(c, "DELETE dbo.App_UserContractor WHERE UserID = @id", ("@id", id));
             if (!office) await Exec(c, "INSERT dbo.App_UserContractor (UserID, Contractor) VALUES (@id, @name)", ("@id", id), ("@name", contractor!.Trim()));
+            await EndSessions(c, id);
             await Exec(c, "COMMIT");
         }
         catch (SqlException e) { throw Failed(e); }
@@ -183,10 +184,17 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             if (!await TargetExists(c)) return;
             await c.ChangeDatabaseAsync(_target);
             if (await Owner(c, id) != Account.Ours) throw new StoreException($"نام کاربری «{id}» متعلق به این سامانه نیست.");
+            await Exec(c, "BEGIN TRANSACTION");
+            await Upgrade(c);
             await Exec(c, $"ALTER LOGIN {Name(id)} {(active ? "ENABLE" : "DISABLE")}");
+            await EndSessions(c, id);
+            await Exec(c, "COMMIT");
         }
         catch (SqlException e) { throw Failed(e); }
     }
+
+    /// <summary>The web service refuses every sign-in of this user from before now.</summary>
+    static Task EndSessions(SqlConnection c, string id) => Exec(c, "DELETE dbo.App_AccessChange WHERE UserID = @id; INSERT dbo.App_AccessChange (UserID, At) VALUES (@id, SYSUTCDATETIME())", ("@id", id));
 
     public async ValueTask DisposeAsync()
     {
@@ -238,8 +246,10 @@ public class OldSystem(string connectionString) : IAsyncDisposable
             CREATE UNIQUE INDEX App_Owner_Key ON dbo.App_Owner (TableName, RowKey) WHERE RowKey IS NOT NULL;
             CREATE TABLE dbo.App_UserContractor (UserID nvarchar(128) NOT NULL PRIMARY KEY, Contractor nvarchar(50) NOT NULL);
         END;
+        IF OBJECT_ID(N'dbo.App_AccessChange') IS NULL CREATE TABLE dbo.App_AccessChange (UserID nvarchar(128) NOT NULL PRIMARY KEY, At datetime2 NOT NULL);
         GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.App_Owner TO {Office};
         GRANT SELECT ON dbo.App_UserContractor TO {Office};
+        GRANT SELECT ON dbo.App_AccessChange TO {Office};
         {string.Join("\n", Daily.Keys.Append("App_Comments").Concat(Lookups).Select(table => $"REVOKE ALL ON dbo.{table} FROM {Contractor};"))}
         """);
 

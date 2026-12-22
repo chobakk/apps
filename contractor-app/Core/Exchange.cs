@@ -82,8 +82,9 @@ public static class Exchange
     internal static bool Complete(Lookups l, List<DailyReport> reports) =>
         !l.JobTitles.Contains(null!) && !l.Machines.Contains(null!) && !l.Units.Contains(null!) && !l.Uoms.Contains(null!) && !l.Contractors.Contains(null!)
         && l.JobTitles.DistinctBy(j => j.Id).Count() == l.JobTitles.Count && l.Machines.DistinctBy(m => m.Id).Count() == l.Machines.Count
-        && l.JobTitles.Count <= MaxList && l.Machines.Count <= MaxList && l.Units.Count <= MaxList && l.Uoms.Count <= MaxList
-        && reports.All(r => r != null && !r.Narratives.Contains(null!) && !r.ManPower.Contains(null!) && !r.Machinery.Contains(null!));
+        && l.JobTitles.Count <= MaxList && l.Machines.Count <= MaxList && l.Units.Count <= MaxList && l.Uoms.Count <= MaxList && l.Contractors.Count <= MaxList
+        && reports.All(r => r != null && !r.Narratives.Contains(null!) && !r.ManPower.Contains(null!) && !r.Machinery.Contains(null!)
+            && r.Narratives.Count <= Rules.MaxLines && r.ManPower.Count <= Rules.MaxLines && r.Machinery.Count <= Rules.MaxLines);
 
     /// <summary>The same for register rows. Keys are ids or 32 hex digits, each once in its register.</summary>
     internal static bool Complete(Dictionary<string, List<ExchangeRow>> tables, Dictionary<string, List<Choice>> choices) =>
@@ -91,7 +92,7 @@ public static class Exchange
             && t.Value.All(r => r is { Key: not null, Values: not null } && r.Values.Length == register.Columns.Length && !r.Values.Contains(null!) && (IsId(r.Key) || Guid.TryParseExact(r.Key, "N", out _)))
             && t.Value.DistinctBy(r => r.Key).Count() == t.Value.Count)
         && tables.Values.Sum(t => t.Count) <= MaxRows
-        && choices.All(c => Registers.Shared.Contains(c.Key) && c.Value != null && c.Value.All(x => x is { Label: not null }) && c.Value.DistinctBy(x => x.Id).Count() == c.Value.Count);
+        && choices.All(c => Registers.Shared.Contains(c.Key) && c.Value is { Count: <= MaxRows } && c.Value.All(x => x is { Label: not null }) && c.Value.DistinctBy(x => x.Id).Count() == c.Value.Count);
 
     static bool IsId(string key) => key.Length <= 10 && int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out _);
 

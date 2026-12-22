@@ -145,7 +145,7 @@ public static class Registers
     public static Register Find(string name) => All.FirstOrDefault(r => r.Name == name) ?? throw new StoreException("این فهرست وجود ندارد.");
 
     /// <summary>Puts saved values under the columns of this version, so that a file made before a column was added stays readable.</summary>
-    public static string[] Align(Register register, string[] names, string[] values) => names.Length != values.Length ? values
+    public static string[] Align(Register register, string[]? names, string[] values) => names == null || values == null || names.Length != values.Length ? values!
         : [.. register.Columns.Select(c => Array.IndexOf(names, c.Name) is >= 0 and var i ? values[i] : "")];
 
     /// <summary>Turns the text form into a database value, null for empty.</summary>
@@ -169,6 +169,7 @@ public static class Registers
         var errors = new List<string>();
         if (register.ReadOnly) errors.Add("این فهرست محاسبه می‌شود و قابل ویرایش نیست.");
         if (changes.Contains(null!)) return ["ردیف خالی پذیرفته نیست."];
+        if (changes.Count > Rules.MaxLines) return [Shamsi.Digits($"در یک ذخیره بیشتر از {Rules.MaxLines} ردیف پذیرفته نیست.")];
         foreach (var values in changes.Where(c => c.Values != null).Select(c => c.Values!))
         {
             if (values.Length != register.Columns.Length || values.Contains(null)) { errors.Add("تعداد ستون‌ها درست نیست."); continue; }

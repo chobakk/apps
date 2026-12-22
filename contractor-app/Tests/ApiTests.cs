@@ -61,7 +61,7 @@ public class ApiTests
                 http.Connection.RemoteIpAddress = new IPAddress([10, 0, 0, (byte)from]);
             })).Response.StatusCode;
         }
-        for (var i = 1; i <= 10; i++) Assert.Equal(401, await Try(i, i % 2 == 0 ? "demo" : "DEMO", "wrong"));
+        foreach (var (i, name) in new[] { "demo", "DEMO", "demo ", " demo", "démo", "ｄemo", "demo", "demo", "demo", "demo" }.Index()) Assert.Equal(401, await Try(i, name, "wrong"));
         Assert.Equal(429, await Try(99, "demo", "demo"));
         Assert.Equal(401, await Try(98, "other", "wrong"));
     }
@@ -97,6 +97,21 @@ public class ApiTests
         Assert.Equal(HttpStatusCode.OK, (await Post(new RowChange(row.Id, row.Version, ["Test two", "", ""]))).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Post(new RowChange(row.Id, row.Version, null))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync("/api/tables/Tbl_Users")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/api/login", "{}")]
+    [InlineData("/api/login", "null")]
+    [InlineData("/api/password", "{}")]
+    [InlineData("/api/tables/Tbl_Contractor", "[{\"id\":1}]")]
+    public async Task Requests_with_missing_parts_are_refused(string url, string json) =>
+        Assert.Equal(HttpStatusCode.BadRequest, (await (await LoggedIn()).PostAsync(url, new StringContent(json, new MediaTypeHeaderValue("application/json")))).StatusCode);
+
+    [Fact]
+    public async Task One_save_cannot_bring_endless_rows()
+    {
+        var rows = Enumerable.Repeat(new RowChange(0, "", ["x", "", ""]), Rules.MaxLines + 1);
+        Assert.Equal(HttpStatusCode.BadRequest, (await (await LoggedIn()).PostAsJsonAsync("/api/tables/Tbl_Contractor", rows)).StatusCode);
     }
 
     [Theory]
