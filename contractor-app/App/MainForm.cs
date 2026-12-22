@@ -124,9 +124,6 @@ class MainForm : Form
         form.ShowDialog(this);
     }
 
-    /// <summary>A contractor signed in to the web service.</summary>
-    bool Online => !_lookups.Office && _store is not LocalStore;
-
     // ---- data ----
 
     async Task Open(DateOnly date)
@@ -319,7 +316,7 @@ class MainForm : Form
         ("وضعیت جوی انتخاب شد", _report.Weather.SiteStatus != "", true),
         ("حداقل یک فعالیت با مقدار", _report.Narratives.Any(n => n.Qty > 0), true),
         ("نیروی انسانی ثبت شد", _report.ManPower.Any(m => m.Present() > 0), true),
-        .. Online ? Array.Empty<(string, bool, bool)>() : [("یادداشت (اختیاری)", _report.Comments is not { Client: "", Contractor: "", Hse: "" }, false)],
+        ("یادداشت (اختیاری)", _report.Comments is not { Client: "", Contractor: "", Hse: "" }, false),
     ];
 
     void UpdateFigures()
@@ -497,7 +494,7 @@ class MainForm : Form
         var below = new Panel { Dock = DockStyle.Top, Height = S(36) };
         var title = _report.ReportNo == "" ? Daily : $"{Daily} شماره {_report.ReportNo}";
 
-        _save = new ActionButton(Online ? "ارسال گزارش" : "ذخیره گزارش", Look.Primary) { Dock = DockStyle.Left, Visible = Writes };
+        _save = new ActionButton("ذخیره گزارش", Look.Primary) { Dock = DockStyle.Left, Visible = Writes };
         _save.Click += async (_, _) => await Save();
         _state = new Drawing((g, r) =>
         {
@@ -652,8 +649,7 @@ class MainForm : Form
         Degrees("کمینه", weather.TempMin, v => weather.TempMin = v);
         Degrees("بیشینه دما", weather.TempMax, v => weather.TempMax = v);
         card.Controls.AddRange([fields, signs]);
-        // Number and weather belong to the whole day; the first report sets them, later only the office does.
-        card.Enabled = Writes && (!Online || _report.Version == 0 || _report.ReportNo == "");
+        card.Enabled = Writes;
         return card;
     }
 
@@ -669,7 +665,7 @@ class MainForm : Form
             actions.Controls.Add(button);
         }
         // Contractors who are connected write no notes; the offline file still carries theirs to the office.
-        string[] names = ["فعالیت‌ها", "نیروی انسانی", "ماشین‌آلات", .. Online ? Array.Empty<string>() : ["یادداشت‌ها"]];
+        string[] names = ["فعالیت‌ها", "نیروی انسانی", "ماشین‌آلات", "یادداشت‌ها"];
         _tabs = names.Select((name, i) =>
         {
             var tab = new TabButton(name) { Checked = i == _tab };

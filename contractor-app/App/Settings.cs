@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace ContractorApp.App;
 
@@ -17,8 +16,8 @@ class Settings
     public static readonly string? AdminHash = typeof(Settings).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "AdminHash")?.Value;
 
     public bool Dark { get; set; }
-    public int Mode { get; set; }
-    public string Address { get; set; } = "https://";
+    /// <summary>1 is the office network, 2 is without a connection. 0 was the internet, up to version 1.1.</summary>
+    public int Mode { get; set; } = 1;
     public string Server { get; set; } = "";
     public string Database { get; set; } = "";
     public string User { get; set; } = "";
@@ -34,10 +33,6 @@ class Settings
     public bool Maximized { get; set; }
     /// <summary>Left, top, width and height; empty before the first close.</summary>
     public int[] Window { get; set; } = [];
-
-    /// <summary>The web service address, if it is safe to use. Passwords travel in the login call, so plain HTTP is accepted only for this computer.</summary>
-    [JsonIgnore]
-    public Uri? Service => Uri.TryCreate(Address, UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri is { Scheme: "http", IsLoopback: true }) ? uri : null;
 
     static Settings Load()
     {

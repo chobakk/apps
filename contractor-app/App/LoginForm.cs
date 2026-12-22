@@ -6,10 +6,10 @@ using static ContractorApp.App.Ui;
 
 namespace ContractorApp.App;
 
-/// <summary>Chooses where the data comes from: the web service, the office database, this computer, or sample data.</summary>
+/// <summary>Chooses where the data comes from: the office database, this computer, or sample data.</summary>
 class LoginForm : Form
 {
-    static readonly string[] Modes = ["اینترنت", "شبکه دفتر", "بدون اتصال"];
+    const int Office = 1, Offline = 2;
 
     readonly Settings _settings = Settings.Current;
     readonly Panel _fields = new();
@@ -47,13 +47,14 @@ class LoginForm : Form
         AcceptButton = _enter;
         ShowWhole(this, () => Task.CompletedTask);
 
-        foreach (var (i, name) in Modes.Index())
+        if (_settings.Mode != Offline) _settings.Mode = Office;
+        foreach (var (mode, name) in new[] { (Office, "شبکه دفتر"), (Offline, "بدون اتصال") })
         {
-            var tab = new TabButton(name) { Checked = i == _settings.Mode };
-            tab.CheckedChanged += (_, _) => { if (tab.Checked) Show(i); };
+            var tab = new TabButton(name) { Checked = mode == _settings.Mode };
+            tab.CheckedChanged += (_, _) => { if (tab.Checked) Show(mode); };
             _modes.Controls.Add(tab);
         }
-        Show(Math.Clamp(_settings.Mode, 0, Modes.Length - 1));
+        Show(_settings.Mode);
 
         _enter.Click += async (_, _) => await SignIn();
         _test.Click += async (_, _) => await Try(async () =>
@@ -73,11 +74,11 @@ class LoginForm : Form
 
     void Show(int mode)
     {
-        (_settings.Mode, _error.Text, _y, _setup.Visible, _test.Visible) = (mode, "", 0, mode == 1, mode == 1);
-        _enter.Left = mode == 1 ? _test.Right + S(8) : S(32);
+        (_settings.Mode, _error.Text, _y, _setup.Visible, _test.Visible) = (mode, "", 0, mode == Office, mode == Office);
+        _enter.Left = mode == Office ? _test.Right + S(8) : S(32);
         _enter.Width = S(368) - _enter.Left;
         foreach (var old in _fields.Controls.Cast<Control>().ToList()) old.Dispose();
-        if (mode == 2)
+        if (mode == Offline)
         {
             _fields.Controls.Add(new Label
             {
@@ -86,12 +87,11 @@ class LoginForm : Form
             });
             return;
         }
-        if (mode == 0) Input("نشانی سرویس", _settings.Address, v => _settings.Address = v, 200);
-        else Pick("نام سرور", "جستجو", _settings.Server, v => _settings.Server = v, FindServers);
-        Input(mode == 1 ? "نام کاربری (خالی: حساب ویندوز)" : "نام کاربری", _settings.User, v => _settings.User = v, 20);
+        Pick("نام سرور", "جستجو", _settings.Server, v => _settings.Server = v, FindServers);
+        Input("نام کاربری (خالی: حساب ویندوز)", _settings.User, v => _settings.User = v, 20);
         _password = Input("رمز عبور", "", _ => { }, 128);
         _password.UseSystemPasswordChar = true;
-        if (mode == 1) Pick("نام پایگاه داده", "فهرست", _settings.Database, v => _settings.Database = v, FindDatabases);
+        Pick("نام پایگاه داده", "فهرست", _settings.Database, v => _settings.Database = v, FindDatabases);
     }
 
     TextBox Input(string caption, string value, Action<string> set, int max)
@@ -161,27 +161,19 @@ class LoginForm : Form
     {
         await Try(async () =>
         {
-            switch (_settings.Mode)
+            if (_settings.Mode == Offline)
             {
-                case 0:
-                    var api = new ApiClient(_settings.Service ?? throw new StoreException("نشانی سرویس باید با https شروع شود."));
-                    await api.Login(_settings.User, _password.Text);
-                    await Finish(api, "متصل به سرور", _settings.User);
-                    break;
-                case 1:
-                    if (!HasServer()) return;
-                    var connection = await Resolve();
-                    await SqlStore.CheckOffice(connection);
-                    var user = _settings.User == "" ? Environment.UserName : _settings.User;
-                    await SqlStore.SignedIn(connection, user, "شبکه دفتر");
-                    await Finish(new SqlStore(connection, user, null), "شبکه دفتر", user);
-                    break;
-                default:
-                    await Finish(new LocalStore(Settings.LocalData), "بدون اتصال", "این رایانه");
-                    break;
+                await Finish(new LocalStore(Settings.LocalData), "بدون اتصال", "این رایانه");
+                return;
             }
+            if (!HasServer()) return;
+            var connection = await Resolve();
+            await SqlStore.CheckOffice(connection);
+            var user = _settings.User == "" ? Environment.UserName : _settings.User;
+            await SqlStore.SignedIn(connection, user, "شبکه دفتر");
+            await Finish(new SqlStore(connection, user, null), "شبکه دفتر", user);
         });
-        if (_error.Text != "" && _settings.Mode != 2) { _password.Focus(); _password.SelectAll(); }
+        if (_error.Text != "" && _settings.Mode == Office) { _password.Focus(); _password.SelectAll(); }
     }
 
     /// <summary>Runs one job with the form locked, and shows what went wrong.</summary>
