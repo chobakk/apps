@@ -235,8 +235,8 @@ class EntryGrid : DataGridView
             e.Graphics!.FillRectangle(line, e.CellBounds);
         };
         DataError += (_, e) => e.ThrowException = false;
-        // The rows get their height last, and the bar they need takes some of the width.
-        VerticalScrollBar.VisibleChanged += (_, _) => { if (IsHandleCreated) BeginInvoke(Refit); };
+        // The rows get their height last, and the bar they need takes some of the width. On a hidden page the bar never shows, and fitting again would never end.
+        VerticalScrollBar.VisibleChanged += (_, _) => { if (IsHandleCreated && Visible) BeginInvoke(Refit); };
     }
 
     /// <summary>The wanted proportions, and the ones last given to the grid. A difference means that the user has dragged a column.</summary>
