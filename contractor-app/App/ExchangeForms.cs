@@ -246,11 +246,11 @@ class ImportForm : Form
 
     static EntryGrid Days(List<ImportDay> days) => EntryGrid.For(days,
         new("تاریخ", 11, d => Shamsi.Short(d.Incoming.ReportDate)),
-        new("شماره گزارش", 12, d => d.Incoming.ReportNo),
+        new("شماره گزارش", 17, d => d.Incoming.ReportNo),
         new("حاضر در فایل", 13, d => Present(d.Incoming), Number: true),
-        new("حاضر فعلی", 11, d => d.Current.Version == 0 ? "" : Present(d.Current), Number: true),
+        new("حاضر فعلی", 14, d => d.Current.Version == 0 ? "" : Present(d.Current), Number: true),
         new("وضعیت", 13, d => States[(int)d.State]),
-        new("مشکل", 44, d => string.Join(" ", d.Problems)),
+        new("مشکل", 36, d => string.Join(" ", d.Problems)),
         new("اقدام", 17, d => Actions[(int)d.Action], (d, v) =>
         {
             var action = (DayAction)Array.IndexOf(Actions, v);

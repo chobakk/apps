@@ -330,7 +330,8 @@ class MainForm : Form
         if (_page?.MayDiscard() == false) return;
         _grid?.EndEdit();
         SetTheme(dark);
-        Application.SetColorMode(dark ? SystemColorMode.Dark : SystemColorMode.Classic);
+        Settings.Current.Dark = dark;
+        Settings.Current.Save();
         Render();
         _main.Enabled = !_busy;
     }

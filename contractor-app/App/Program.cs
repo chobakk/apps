@@ -13,7 +13,7 @@ static class Program
         // On a Persian Windows the default culture would write Shamsi years into API dates and '/' as the decimal sign.
         CultureInfo.CurrentCulture = CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         ApplicationConfiguration.Initialize();
-        Ui.Init(dark: false);
+        Ui.Init(Settings.Current.Dark);
 
         _ = Task.Run(Updater.Download);
 
