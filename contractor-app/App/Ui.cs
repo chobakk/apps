@@ -149,6 +149,82 @@ static class Ui
     public static Task Briefly(Task load) => Task.WhenAny(load, Task.Delay(400));
 }
 
+/// <summary>One line of a right-click menu, grey without Run.</summary>
+record Act(string Text, Action? Run, string Keys = "");
+
+/// <summary>The right-click menu in the colours of the app. Text boxes get theirs by having Menu as their own; tables show it themselves.</summary>
+static class RightClick
+{
+    public static readonly ContextMenuStrip Menu = new() { ShowImageMargin = false, RightToLeft = RightToLeft.Yes, Renderer = new Painter() };
+
+    static RightClick() => Menu.Opening += (_, e) =>
+    {
+        if (Menu.SourceControl is not TextBoxBase box) return;
+        box.Focus();
+        Fill(box, Acts(box));
+        // It was empty, and an empty menu does not open.
+        e.Cancel = false;
+    };
+
+    public static void Show(Control owner, Point at, IEnumerable<Act?> acts)
+    {
+        Fill(owner, acts);
+        Menu.Show(owner, at);
+    }
+
+    static void Fill(Control owner, IEnumerable<Act?> acts)
+    {
+        foreach (var old in Menu.Items.Cast<ToolStripItem>().ToList()) old.Dispose();
+        Menu.Font = Ui.Body;
+        foreach (var act in acts)
+        {
+            if (act == null)
+            {
+                Menu.Items.Add(new ToolStripSeparator());
+                continue;
+            }
+            var item = new ToolStripMenuItem(act.Text) { Enabled = act.Run != null, ShortcutKeyDisplayString = act.Keys, Padding = new Padding(0, Ui.S(4), 0, Ui.S(4)) };
+            // After the menu has closed, since some of these replace the table it belongs to.
+            item.Click += (_, _) => owner.BeginInvoke(act.Run!);
+            Menu.Items.Add(item);
+        }
+    }
+
+    static IEnumerable<Act?> Acts(TextBoxBase box)
+    {
+        var (some, secret) = (box.SelectionLength > 0, box is TextBox { UseSystemPasswordChar: true });
+        var copy = new Act("کپی", some && !secret ? box.Copy : null, "Ctrl+C");
+        var all = new Act("انتخاب همه", box.TextLength > 0 ? box.SelectAll : null, "Ctrl+A");
+        return box.ReadOnly ? [copy, all] :
+        [
+            new("برگرداندن", box.CanUndo ? box.Undo : null, "Ctrl+Z"), null,
+            new("برش", some && !secret ? box.Cut : null, "Ctrl+X"), copy,
+            new("چسباندن", () => { if ((box as IDataGridViewEditingControl)?.EditingControlDataGridView is not EntryGrid grid || !grid.PasteBlock()) box.Paste(); }, "Ctrl+V"),
+            // Unlike setting SelectedText, this can be undone.
+            new("پاک کردن", some ? () => (box as TextBox)?.Paste("") : null, "Delete"), null, all,
+        ];
+    }
+
+    class Painter() : ToolStripProfessionalRenderer(new Colors())
+    {
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Enabled ? Ui.Ink : Ui.Edge;
+            base.OnRenderItemText(e);
+        }
+    }
+
+    class Colors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Ui.Page;
+        public override Color MenuBorder => Ui.Edge;
+        public override Color MenuItemBorder => Ui.Hover;
+        public override Color MenuItemSelected => Ui.Hover;
+        public override Color SeparatorDark => Ui.Line;
+        public override Color SeparatorLight => Ui.Page;
+    }
+}
+
 /// <summary>White rounded panel that holds a part of a screen.</summary>
 class Card : Panel
 {
@@ -380,6 +456,7 @@ class Field : Panel
         (_input, BackColor) = (input, Ui.Page);
         (input.BackColor, input.ForeColor, input.Font) = (Ui.Page, Ui.Ink, Ui.Body);
         Controls.Add(input);
+        if (input is TextBoxBase) input.ContextMenuStrip = RightClick.Menu;
         input.GotFocus += (_, _) => Invalidate();
         input.LostFocus += (_, _) => Invalidate();
         input.MouseEnter += (_, _) => Invalidate();

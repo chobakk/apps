@@ -231,6 +231,8 @@ class ReportsPage : Panel, IShortcuts
             if (load != _load) return;
             var all = sheet.Rows.Concat(sheet.Sums).ToList();
             var grid = EntryGrid.For(all, sheet.Columns.Select((c, i) => new Column<string[]>(c.Title, c.Weight, r => sheet.English ? r[i] + LeftToRight : r[i])).ToArray());
+            var opens = sheet.Days != null && Access.Level(_lookups.Rights, Access.Daily) > 0;
+            grid.More = cell => [null, .. opens ? new Act?[] { new("باز کردن گزارش", () => OpenDay(cell.RowIndex)) } : [], new("چاپ", _print.PerformClick, "Ctrl+P"), new("خروجی PDF", _pdf.PerformClick), new("خروجی اکسل", _excel.PerformClick)];
             for (var i = sheet.Rows.Count; i < all.Count; i++) grid.Rows[i].DefaultCellStyle = new DataGridViewCellStyle { BackColor = Head, Font = Bold };
             if (sheet.Rows.Count == 0) Fill(new Label { Text = "برای این انتخاب چیزی ثبت نشده است.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
             else Fill(grid);
@@ -240,7 +242,7 @@ class ReportsPage : Panel, IShortcuts
             {
                 grid.ClearSelection();
                 grid.SelectionChanged += (_, _) => ShowNote();
-                grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && Access.Level(_lookups.Rights, Access.Daily) > 0) OpenDay(e.RowIndex); };
+                grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && opens) OpenDay(e.RowIndex); };
             }
             ShowNote();
         }

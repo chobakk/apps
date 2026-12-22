@@ -148,8 +148,7 @@ partial class RegisterPage : Panel, IShortcuts
     List<RowChange> Changes() =>
     [
         .. _removed.Select(r => new RowChange(r.Id, r.Version, null)),
-        // New rows go in at the top, so the reverse is the order they were typed in.
-        .. _lines.AsEnumerable().Reverse().Where(l => !l.Values.SequenceEqual(l.Stored.Values)).Select(l => new RowChange(l.Stored.Id, l.Stored.Version, l.Values)),
+        .. _lines.Where(l => !l.Values.SequenceEqual(l.Stored.Values)).Select(l => new RowChange(l.Stored.Id, l.Stored.Version, l.Values)),
     ];
 
     async Task Save()
@@ -244,16 +243,16 @@ partial class RegisterPage : Panel, IShortcuts
         _lines.AddRange(Copy(state.Lines));
         _removed.Clear();
         _removed.AddRange(state.Removed);
-        _grid.RowCount = _lines.Count;
+        _grid.Fit();
         _grid.Invalidate();
         Check();
     }
 
-    async Task Sort(Col col)
+    /// <summary>By a column name, with a minus for last first, or empty for newest first.</summary>
+    async Task Sort(string sort)
     {
         if (_loading || !MayDiscard()) return;
-        // Up, down, then back to newest first.
-        (_sort, _skip) = (_sort == col.Name ? "-" + col.Name : _sort == "-" + col.Name ? "" : col.Name, 0);
+        (_sort, _skip) = (sort, 0);
         await LoadRows();
     }
 
@@ -308,17 +307,6 @@ partial class RegisterPage : Panel, IShortcuts
         UpdateState();
     }
 
-    void AddRow()
-    {
-        _grid.EndEdit();
-        _lines.Insert(0, NewLine());
-        _grid.RowCount = _lines.Count;
-        _grid.Invalidate();
-        Touch();
-        _grid.CurrentCell = _grid[0, 0];
-        _grid.Focus();
-    }
-
     Line NewLine() => new(new Row { Values = Enumerable.Repeat("", _register.Columns.Length).ToArray() }, Enumerable.Repeat("", _register.Columns.Length).ToArray());
 
     void RemoveRow()
@@ -332,7 +320,7 @@ partial class RegisterPage : Panel, IShortcuts
             if (_lines[row].Stored is { Id: > 0 } stored) _removed.Add(stored);
             _lines.RemoveAt(row);
         }
-        _grid.RowCount = _lines.Count;
+        _grid.Fit();
         _grid.Invalidate();
         Touch();
     }
@@ -394,9 +382,10 @@ partial class RegisterPage : Panel, IShortcuts
             if (_sort.TrimStart('-') == col.Name) _grid.SortMark = (i, _sort[0] == '-');
             if (col.Kind == Kind.Text && _grid.Columns[i] is DataGridViewTextBoxColumn column) column.MaxInputLength = col.Size;
         }
-        _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left) await Sort(cols[e.ColumnIndex]); };
-        // Rows pasted onto a new row are all new. Only a paste that starts on a stored row changes stored ones.
-        _grid.Room = (first, row) => { if (row == _lines.Count || _lines[first].Stored.Id == 0 && _lines[row].Stored.Id != 0) _lines.Insert(row, NewLine()); };
+        // Up, down, then back to newest first.
+        _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left && cols[e.ColumnIndex].Name is var name) await Sort(_sort == name ? "-" + name : _sort == "-" + name ? "" : name); };
+        _grid.More = cell => Acts(cols[cell.ColumnIndex], $"{cell.Value}");
+        if (!Locked) _grid.Add = from => _lines.Add(from is { } row ? NewLine() with { Values = [.. _lines[row].Values] } : NewLine());
         _grid.Notice += ShowMessage;
         _grid.Edited += Touch;
         _grid.Rejected += text =>
@@ -414,6 +403,18 @@ partial class RegisterPage : Panel, IShortcuts
         _count.Text = _total == 0 ? "ردیفی پیدا نشد" : Shamsi.Digits($"ردیف {_skip + 1:#,0} تا {_skip + _lines.Count:#,0} از {_total:#,0}");
         UpdateState();
     }
+
+    IEnumerable<Act?> Acts(Col col, string value) =>
+    [
+        .. Locked ? Array.Empty<Act?>() : [new("حذف ردیف", _grid.Chosen().Count > 0 ? RemoveRow : null), new("برگرداندن آخرین تغییر", _history.CanUndo ? () => Undo(true) : null, "Ctrl+Z")],
+        null,
+        new("مرتب‌سازی از کم به زیاد", () => _ = Sort(col.Name)),
+        new("مرتب‌سازی از زیاد به کم", () => _ = Sort("-" + col.Name)),
+        // The search looks into texts and names only.
+        new("جستجوی همین مقدار", value != "" && (col.Kind == Kind.Text || col.Ref != null) ? () => { _box.Text = value; _ = Search(); } : null),
+        null,
+        new("خروجی اکسل", _excel.Enabled ? _excel.PerformClick : null),
+    ];
 
     void UpdateState()
     {
@@ -460,7 +461,7 @@ partial class RegisterPage : Panel, IShortcuts
             button.Margin = new Padding(0, 0, S(8), 0);
             actions.Controls.Add(button);
         }
-        _add.Click += (_, _) => AddRow();
+        _add.Click += (_, _) => _grid.NewRow();
         _remove.Click += (_, _) => RemoveRow();
         _print.Click += (_, _) => PrintRows();
         _excel.Click += async (_, _) => await Export();
