@@ -22,7 +22,23 @@ Everything goes through `IReportStore`. The login screen picks one:
 | بدون اتصال | `LocalStore`, one file on this computer | contractors without a connection, who send files |
 | داده نمونه | `SampleStore`, in memory | a look around |
 
-Every person has a SQL Server login in the role `app_office` (everything) or `app_contractor` (the daily report). The app stores no password. `Registers.cs` lists every table and column the register screens may touch; a new list is one entry there.
+Every person has a SQL Server login in the role `app_office` or `app_contractor`. The app stores no password. `Registers.cs` lists every table and column the register screens may touch; a new list is one entry there.
+
+## Who sees what
+
+The office sees everything. A contractor sees, adds, changes and deletes only their own rows, in the daily report and in the registers marked `Open` in `Registers.cs` (goods received, goods lent, invoices with their lines and take-off, fit-up, welds, welders, documents).
+
+- `SqlStore` puts this limit into every query, whatever the caller asks for. Logins in `app_contractor` have no right on any table: they only prove the password to the web service, which looks up their contractor in `App_UserContractor`. So contractors always sign in with اینترنت, also inside the office.
+- A row belongs to the contractor named in it (`Owner` in `Registers.cs`). Tables of the old system without such a column get it from `App_Owner`. Rows brought over from the old system without a name stay with the office until someone there fills in the پیمانکار column.
+- On a day shared by several contractors, the first report sets the report number and weather and only the office changes them later. Notes are for the office only.
+
+## Printouts
+
+`Reports.cs` holds the printouts of the old program: activities, machinery and goods for a period, and the eleven invoice sheets. Sheet 07 is filled from goods received, since the old program had no table for it. The project, employer and contractor names on the sheets are typed under سربرگ and stay on that computer.
+
+## Exchange files
+
+One `.gozaresh` file holds the work of one contractor: daily reports of a period and all rows of the open registers. The office's file also brings the lists to pick from. Each row keeps a key while it travels, so a second import adds nothing. A row that differs is shown with its differences and stays as it is until someone chooses to replace it. Deleted rows are not carried over.
 
 ## Run
 
@@ -39,7 +55,7 @@ The web service reads its database from the environment variable `ConnectionStri
 
 Tests against a real server run only when these are set, and only a throwaway server should be used:
 
-- `CONTRACTOR_TEST_SQL`: administrator connection string; makes and drops its own databases and logins.
+- `CONTRACTOR_TEST_SQL`: administrator connection string; makes and drops its own databases and logins. This includes the tests of what contractors can reach.
 - `CONTRACTOR_TEST_DB`: connection string of a database prepared by the import; adds and removes rows dated 2090.
 
 ## Bringing in the old system
@@ -61,6 +77,4 @@ The files are not signed with a certificate, so Windows SmartScreen warns at the
 
 ## Not done yet
 
-- The invoice reports of the old system; every list prints as a table for now.
-- Changing one's own password inside the app; an administrator can set a new one.
 - `Weather.SiteStatus` holds the weather and `WorkShift` the shift. The matching table was empty, so this reading needs confirming.

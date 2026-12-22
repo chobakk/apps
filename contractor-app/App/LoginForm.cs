@@ -119,8 +119,11 @@ class LoginForm : Form
                     break;
                 case 1:
                     if (!HasServer()) return;
-                    Finish(await SqlStore.Login(SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text), _settings.User, allowAdmin: true)
-                        ?? throw new StoreException("ورود پذیرفته نشد. نام کاربری، رمز عبور و نام پایگاه داده را بررسی کنید."), "شبکه دفتر", _settings.User == "" ? Environment.UserName : _settings.User);
+                    var connection = SqlStore.ConnectionString(_settings.Server, _settings.Database, _settings.User, _password.Text);
+                    if (!(await SqlStore.Login(connection, allowAdmin: true) ?? throw new StoreException("ورود پذیرفته نشد. نام کاربری، رمز عبور و نام پایگاه داده را بررسی کنید.")))
+                        throw new StoreException("کاربران پیمانکار، در دفتر هم، از زبانه «اینترنت» وارد می‌شوند.");
+                    var user = _settings.User == "" ? Environment.UserName : _settings.User;
+                    Finish(new SqlStore(connection, user, null), "شبکه دفتر", user);
                     break;
                 default:
                     Finish(new LocalStore(Settings.LocalData), "بدون اتصال", "این رایانه");

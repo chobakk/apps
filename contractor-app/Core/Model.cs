@@ -50,6 +50,8 @@ public class ManPower
     public int NonLocalDay { get; set; }
     public int NonLocalNight { get; set; }
     public int NonLocalRest { get; set; }
+    /// <summary>Whose people these are, empty for the office's own.</summary>
+    public string SubContractor { get; set; } = "";
 
     public int Present() => LocalDay + LocalNight + NonLocalDay + NonLocalNight;
     public int Resting() => LocalRest + NonLocalRest;
@@ -63,6 +65,7 @@ public class Machinery
     public int NightQty { get; set; }
     public int IdleQty { get; set; }
     public int RepairQty { get; set; }
+    public string SubContractor { get; set; } = "";
 }
 
 public class Comments
@@ -76,8 +79,10 @@ public record JobTitle(int Id, string Name, string Department, bool Direct);
 public record Machine(int Id, string Name, string Department);
 public record Lookups(List<JobTitle> JobTitles, List<Machine> Machines, List<string> Units, List<string> Uoms)
 {
-    /// <summary>Office users also get the registers; contractors only the daily report.</summary>
+    /// <summary>Office users see everything; contractors only their own rows, and only the registers that hold such rows.</summary>
     public bool Office { get; init; }
+    /// <summary>Every contractor for the office, only the own name for a contractor.</summary>
+    public List<string> Contractors { get; init; } = [];
 }
 
 public record DaySummary(DateOnly ReportDate, string ReportNo, int Present);
@@ -105,6 +110,8 @@ public interface IReportStore
 
 public static class Rules
 {
+    public const int MaxLines = 2000;
+
     /// <summary>One line per lookup entry for the entry grid. Lines whose code is no longer in the lookups are kept, since the database has no foreign keys.</summary>
     public static List<T> Fill<T>(List<T> lines, IEnumerable<int> ids, Func<T, int> idOf, Func<int, T> create)
     {
@@ -125,6 +132,9 @@ public static class Rules
         void Check(bool ok, string error) { if (!ok) errors.Add(error); }
         void Length(string value, int max, string name) => Check(value.Length <= max, Shamsi.Digits($"{name} نباید بیشتر از {max} نویسه باشد."));
 
+        if (r.Narratives.Contains(null!) || r.ManPower.Contains(null!) || r.Machinery.Contains(null!)) return ["گزارش ردیف خالی دارد."];
+        Check(r.ReportDate.Year is >= 2000 and <= 2100, "تاریخ گزارش درست نیست.");
+        Check(r.Narratives.Count <= MaxLines && r.ManPower.Count <= MaxLines && r.Machinery.Count <= MaxLines, Shamsi.Digits($"گزارش یک روز نباید بیشتر از {MaxLines} ردیف در هر بخش داشته باشد."));
         Check(r.ReportNo.Trim() != "", "شماره گزارش را وارد کنید.");
         Length(r.ReportNo, 20, "شماره گزارش");
         Length(r.Weather.SiteStatus, 20, "وضعیت هوا");
@@ -146,6 +156,7 @@ public static class Rules
                 Length(value, 50, row + name);
         }
 
+        Check(r.ManPower.All(m => m.SubContractor.Length <= 50) && r.Machinery.All(m => m.SubContractor.Length <= 50), "نام پیمانکار نباید بیشتر از ۵۰ نویسه باشد.");
         Check(r.ManPower.All(m => new[] { m.LocalDay, m.LocalNight, m.LocalRest, m.NonLocalDay, m.NonLocalNight, m.NonLocalRest }.All(Count)),
             "تعداد نفرات باید بین ۰ و ۹۹۹۹ باشد.");
         Check(r.Machinery.All(m => new[] { m.DayQty, m.NightQty, m.IdleQty, m.RepairQty }.All(Count)),

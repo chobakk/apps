@@ -2,13 +2,17 @@ using ContractorApp.Core;
 
 public class RulesTests
 {
-    static DailyReport Valid() => new() { ReportNo = "DR-1", Narratives = [new() { Activity = "بتن‌ریزی", Qty = 3 }], ManPower = [new() { JobId = 1, LocalDay = 2 }] };
+    static DailyReport Valid() => new() { ReportDate = new(2026, 1, 1), ReportNo = "DR-1", Narratives = [new() { Activity = "بتن‌ریزی", Qty = 3 }], ManPower = [new() { JobId = 1, LocalDay = 2 }] };
 
     [Fact]
     public void Valid_report_passes() => Assert.Empty(Rules.Validate(Valid()));
 
     public static TheoryData<Action<DailyReport>> Broken => new(
         r => r.ReportNo = " ",
+        r => r.ReportDate = new(1405, 1, 1),
+        r => r.Narratives.Add(null!),
+        r => r.ManPower = [.. Enumerable.Repeat(r.ManPower[0], Rules.MaxLines + 1)],
+        r => r.ManPower[0].SubContractor = new string('x', 51),
         r => r.ReportNo = new string('x', 21),
         r => (r.Weather.TempMin, r.Weather.TempMax) = (20, 5),
         r => r.Weather.TempMax = 61,

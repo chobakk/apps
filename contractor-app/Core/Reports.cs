@@ -18,7 +18,7 @@ public record Letterhead(string Project, string Employer, string Contractor);
 /// <summary>What the user asks for. A report uses either the period and the filter, or the invoice and the heading.</summary>
 public record Ask(DateOnly From, DateOnly To, string Filter, int InvoiceId, Letterhead Heading);
 
-/// <summary>OfficeOnly reports read registers, which contractors cannot open.</summary>
+/// <summary>OfficeOnly reports add up the rows of everybody; a contractor would get wrong totals.</summary>
 public record ReportKind(string Title, bool Invoice, bool OfficeOnly, Func<IReportStore, Ask, Task<Sheet>> Make);
 
 /// <summary>The printouts of the old program for a period or an invoice. All are worked out here from what the store returns, so they are the same for every kind of store.</summary>

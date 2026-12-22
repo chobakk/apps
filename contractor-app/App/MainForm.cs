@@ -47,6 +47,9 @@ class MainForm : Form
         FormClosing += (_, e) => e.Cancel = _busy || !MayLeave();
     }
 
+    /// <summary>A contractor signed in to the web service.</summary>
+    bool Online => !_lookups.Office && _store is not LocalStore;
+
     // ---- data ----
 
     async Task Open(DateOnly date)
@@ -76,8 +79,11 @@ class MainForm : Form
 
     void FillLines(DailyReport report)
     {
-        report.ManPower = Rules.Fill(report.ManPower, _lookups.JobTitles.Select(j => j.Id), m => m.JobId, id => new ManPower { JobId = id });
-        report.Machinery = Rules.Fill(report.Machinery, _lookups.Machines.Select(m => m.Id), m => m.MachinId, id => new Machinery { MachinId = id });
+        // In the office the contractors' lines come after the office's own ones, which are the lines to fill in.
+        var people = report.ManPower.ToLookup(m => _lookups.Office && m.SubContractor != "");
+        var machines = report.Machinery.ToLookup(m => _lookups.Office && m.SubContractor != "");
+        report.ManPower = Rules.Fill([.. people[false]], _lookups.JobTitles.Select(j => j.Id), m => m.JobId, id => new ManPower { JobId = id }).Concat(people[true].OrderBy(m => m.SubContractor)).ToList();
+        report.Machinery = Rules.Fill([.. machines[false]], _lookups.Machines.Select(m => m.Id), m => m.MachinId, id => new Machinery { MachinId = id }).Concat(machines[true].OrderBy(m => m.SubContractor)).ToList();
     }
 
     async Task LoadDays() => _days = await _store.GetDays(_lastDay.AddDays(1 - DayList.Length), _lastDay);
@@ -183,7 +189,7 @@ class MainForm : Form
 
     void Export()
     {
-        using var form = new ExportForm(_store, Settings.Current.Contractor);
+        using var form = new ExportForm(_store, Settings.Current.Contractor, _lookups);
         form.ShowDialog(this);
         Settings.Current.Contractor = form.Contractor;
         Settings.Current.Save();
@@ -209,7 +215,7 @@ class MainForm : Form
         ("وضعیت جوی انتخاب شد", _report.Weather.SiteStatus != "", true),
         ("حداقل یک فعالیت با مقدار", _report.Narratives.Any(n => n.Qty > 0), true),
         ("نیروی انسانی ثبت شد", _report.ManPower.Any(m => m.Present() > 0), true),
-        ("یادداشت (اختیاری)", _report.Comments is not { Client: "", Contractor: "", Hse: "" }, false),
+        .. Online ? Array.Empty<(string, bool, bool)>() : [("یادداشت (اختیاری)", _report.Comments is not { Client: "", Contractor: "", Hse: "" }, false)],
     ];
 
     void UpdateFigures()
@@ -231,7 +237,7 @@ class MainForm : Form
         FormCaptionTextColor = NavInk;
         // Docking runs from the last added control to the first, so the filling one goes in first.
         if (_module == Daily) Controls.Add(_main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), S(14), S(24), S(20)) });
-        else Controls.Add(_module == Printouts ? new ReportsPage(_store, _lookups) : _page = new RegisterPage(_store, _module));
+        else Controls.Add(_module == Printouts ? new ReportsPage(_store, _lookups) : _page = new RegisterPage(_store, _module, _lookups));
         Controls.Add(_side = SideBar());
         if (_module == Daily)
         {
@@ -274,7 +280,7 @@ class MainForm : Form
     {
         var side = new Panel { Dock = DockStyle.Right, Width = S(224), BackColor = Nav, Padding = new Padding(S(16), S(20), S(16), S(16)) };
         var modules = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        foreach (var name in (_lookups.Office ? Registers.All.Select(r => r.Module).Distinct() : []).Prepend(Daily).Append(Printouts))
+        foreach (var name in Registers.All.Where(r => _lookups.Office || r.Open).Select(r => r.Module).Distinct().Prepend(Daily).Append(Printouts))
         {
             var module = new NavButton(name) { Checked = name == _module, Size = new Size(S(192), S(42)) };
             module.CheckedChanged += (_, _) => { if (module.Checked) BeginInvoke(() => Switch(name)); };
@@ -371,7 +377,7 @@ class MainForm : Form
         var below = new Panel { Dock = DockStyle.Top, Height = S(36) };
         var title = _report.ReportNo == "" ? Daily : $"{Daily} شماره {_report.ReportNo}";
 
-        _save = new ActionButton(_lookups.Office || _store is LocalStore ? "ذخیره گزارش" : "ارسال گزارش", Look.Primary) { Dock = DockStyle.Left };
+        _save = new ActionButton(Online ? "ارسال گزارش" : "ذخیره گزارش", Look.Primary) { Dock = DockStyle.Left };
         _save.Click += async (_, _) => await Save();
         _state = new Drawing((g, r) =>
         {
@@ -520,6 +526,8 @@ class MainForm : Form
         Degrees("کمینه", weather.TempMin, v => weather.TempMin = v);
         Degrees("بیشینه دما", weather.TempMax, v => weather.TempMax = v);
         card.Controls.AddRange([fields, signs]);
+        // Number and weather belong to the whole day; the first report sets them, later only the office does.
+        card.Enabled = !Online || _report.Version == 0 || _report.ReportNo == "";
         return card;
     }
 
@@ -534,7 +542,9 @@ class MainForm : Form
             button.Click += (_, _) => click();
             actions.Controls.Add(button);
         }
-        _tabs = new[] { "فعالیت‌ها", "نیروی انسانی", "ماشین‌آلات", "یادداشت‌ها" }.Select((name, i) =>
+        // Contractors who are connected write no notes; the offline file still carries theirs to the office.
+        string[] names = ["فعالیت‌ها", "نیروی انسانی", "ماشین‌آلات", .. Online ? Array.Empty<string>() : ["یادداشت‌ها"]];
+        _tabs = names.Select((name, i) =>
         {
             var tab = new TabButton(name) { Checked = i == _tab };
             tab.CheckedChanged += (_, _) =>
@@ -580,7 +590,7 @@ class MainForm : Form
         }));
     }
 
-    EntryGrid Activities() => EntryGrid.For(_report.Narratives,
+    EntryGrid Activities() => EntryGrid.For(_report.Narratives, [
         Column<Narrative>.Text("وضعیت", 11, n => n.Caption, (n, v) => n.Caption = v, ["شروع", "ادامه", "اتمام", "شروع و اتمام"]),
         Column<Narrative>.Text("واحد", 11, n => n.Unit, (n, v) => n.Unit = v, _lookups.Units),
         Column<Narrative>.Text("فعالیت", 15, n => n.Activity, (n, v) => n.Activity = v),
@@ -595,12 +605,12 @@ class MainForm : Form
             return true;
         }, Number: true),
         Column<Narrative>.Text("یکا", 12, n => n.Uom, (n, v) => n.Uom = v, _lookups.Uoms),
-        Column<Narrative>.Text("پیمانکار جزء", 18, n => n.SubContractor, (n, v) => n.SubContractor = v));
+        .. _lookups.Office ? [Column<Narrative>.Text("پیمانکار جزء", 18, n => n.SubContractor, (n, v) => n.SubContractor = v, _lookups.Contractors)] : Array.Empty<Column<Narrative>>()]);
 
     EntryGrid People()
     {
         var jobs = _lookups.JobTitles.ToDictionary(j => j.Id);
-        return EntryGrid.For(_report.ManPower,
+        return EntryGrid.For(_report.ManPower, [
             new("عنوان شغلی", 17, m => jobs.TryGetValue(m.JobId, out var j) ? j.Name : Shamsi.Digits($"کد {m.JobId}")),
             new("بخش", 10, m => jobs.TryGetValue(m.JobId, out var j) ? j.Department : ""),
             new("نوع", 10, m => jobs.TryGetValue(m.JobId, out var j) ? j.Direct ? "مستقیم" : "غیرمستقیم" : "", Tag: m => jobs.TryGetValue(m.JobId, out var j) ? j.Direct : null),
@@ -609,19 +619,21 @@ class MainForm : Form
             Column<ManPower>.Count("بومی استراحت", m => m.LocalRest, (m, v) => m.LocalRest = v),
             Column<ManPower>.Count("غیربومی روز", m => m.NonLocalDay, (m, v) => m.NonLocalDay = v),
             Column<ManPower>.Count("غیربومی شب", m => m.NonLocalNight, (m, v) => m.NonLocalNight = v),
-            Column<ManPower>.Count("غیربومی استراحت", m => m.NonLocalRest, (m, v) => m.NonLocalRest = v));
+            Column<ManPower>.Count("غیربومی استراحت", m => m.NonLocalRest, (m, v) => m.NonLocalRest = v),
+            .. _lookups.Office ? [new("پیمانکار", 14, m => m.SubContractor)] : Array.Empty<Column<ManPower>>()]);
     }
 
     EntryGrid Machines()
     {
         var machines = _lookups.Machines.ToDictionary(m => m.Id);
-        return EntryGrid.For(_report.Machinery,
+        return EntryGrid.For(_report.Machinery, [
             new("ماشین‌آلات", 22, m => machines.TryGetValue(m.MachinId, out var x) ? x.Name : Shamsi.Digits($"کد {m.MachinId}")),
             new("گروه", 14, m => machines.TryGetValue(m.MachinId, out var x) ? x.Department : ""),
             Column<Machinery>.Count("فعال روز", m => m.DayQty, (m, v) => m.DayQty = v),
             Column<Machinery>.Count("فعال شب", m => m.NightQty, (m, v) => m.NightQty = v),
             Column<Machinery>.Count("آماده به کار", m => m.IdleQty, (m, v) => m.IdleQty = v),
-            Column<Machinery>.Count("در تعمیر", m => m.RepairQty, (m, v) => m.RepairQty = v));
+            Column<Machinery>.Count("در تعمیر", m => m.RepairQty, (m, v) => m.RepairQty = v),
+            .. _lookups.Office ? [new("پیمانکار", 14, m => m.SubContractor)] : Array.Empty<Column<Machinery>>()]);
     }
 
     void AddActivity()

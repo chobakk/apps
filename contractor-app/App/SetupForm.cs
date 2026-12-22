@@ -123,12 +123,14 @@ class SetupForm : Form
         var kind = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, AccessibleName = "نوع" };
         kind.Items.AddRange(["دفتر", "پیمانکار"]);
         kind.SelectedIndex = 1;
+        var contractor = new TextBox { BorderStyle = BorderStyle.None, MaxLength = 50, AccessibleName = "نام پیمانکار" };
+        kind.SelectedIndexChanged += (_, _) => contractor.Enabled = kind.SelectedIndex == 1;
         var save = new ActionButton("ذخیره کاربر", Look.Primary);
 
         Place(new Label { Text = "کاربران سامانه", Font = Heading }, 24, 14, 672, 32);
         Place(Ruled(new Panel(), DockStyle.Top), 0, 340, 720, 1);
         Place(new Label { Text = "کاربر جدید یا رمز تازه", Font = Heading }, 24, 350, 672, 30);
-        foreach (var (caption, input, right, width) in new (string, Control, int, int)[] { ("نام کاربری", id, 24, 176), ("رمز عبور (دست‌کم ۸ نویسه)", password, 216, 192), ("نوع", kind, 424, 128) })
+        foreach (var (caption, input, right, width) in new (string, Control, int, int)[] { ("نام کاربری", id, 24, 120), ("رمز عبور", password, 156, 144), ("نوع", kind, 312, 108), ("نام پیمانکار", contractor, 432, 124) })
         {
             Place(new Label { Text = caption, ForeColor = Mute }, right, 382, width, 22);
             Place(new Field(input), right, 406, width, 36);
@@ -141,8 +143,8 @@ class SetupForm : Form
             people = await _old.GetUsers();
             grid?.Dispose();
             table.Controls.Add(grid = EntryGrid.For(people,
-                new("نام کاربری", 30, p => p.Id), new("نام", 40, p => p.Name),
-                new("نوع", 15, p => p.Office ? "دفتر" : "پیمانکار"), new("وضعیت", 15, p => p.Active ? "باز" : "بسته", Tag: p => !p.Active)));
+                new("نام کاربری", 25, p => p.Id), new("نام", 30, p => p.Name),
+                new("نوع", 30, p => p.Office ? "دفتر" : $"پیمانکار {p.Contractor}"), new("وضعیت", 15, p => p.Active ? "باز" : "بسته", Tag: p => !p.Active)));
         }
 
         block.Click += async (_, _) =>
@@ -158,7 +160,7 @@ class SetupForm : Form
         };
         save.Click += async (_, _) => await Work(message, async () =>
         {
-            await _old.SaveUser(id.Text, password.Text, office: kind.SelectedIndex == 0);
+            await _old.SaveUser(id.Text, password.Text, kind.SelectedIndex == 0 ? null : contractor.Text);
             var saved = id.Text.Trim();
             id.Text = password.Text = "";
             await List();

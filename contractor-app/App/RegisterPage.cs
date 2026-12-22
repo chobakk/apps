@@ -13,6 +13,7 @@ partial class RegisterPage : Panel
     record Line(Row Stored, string[] Values);
 
     readonly IReportStore _store;
+    readonly Lookups _lookups;
     readonly Panel _table = new() { Dock = DockStyle.Fill };
     readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
     readonly Label _message = new() { Dock = DockStyle.Top, Height = S(36), Visible = false, BackColor = BadPage, ForeColor = Bad, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(20), 0, S(20), 0), AutoEllipsis = true };
@@ -33,9 +34,10 @@ partial class RegisterPage : Panel
     int _skip, _total, _load;
     bool _dirty, _loading, _saving, _refused;
 
-    public RegisterPage(IReportStore store, string module)
+    public RegisterPage(IReportStore store, string module, Lookups lookups)
     {
-        var registers = Registers.All.Where(r => r.Module == module).ToArray();
+        var registers = Registers.All.Where(r => r.Module == module && (lookups.Office || r.Open)).ToArray();
+        _lookups = lookups;
         (_store, _register, Dock, Padding) = (store, registers[0], DockStyle.Fill, new Padding(S(24), S(14), S(24), S(20)));
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(4), S(2), S(6)) };
         // Docking runs from the last added control to the first, so the filling one goes in first.
@@ -264,11 +266,13 @@ partial class RegisterPage : Panel
             if (Read(col, text.Trim()) is not { } value || !Registers.TryParse(col, value, out _)) return false;
             if (Show(col, value) != Show(col, l.Values[i])) l.Values[i] = value;
             return true;
-        }, col.Ref != null ? Labels(col.Ref).Values : col.Kind == Kind.Bool ? ["بله", "خیر"] : null, col.Ref == null && col.Kind is Kind.Int or Kind.Decimal)).ToArray());
+        }, col.Ref != null ? Labels(col.Ref).Values : col.Kind == Kind.Bool ? ["بله", "خیر"] : _register.Open && col.Name == _register.Owner ? _lookups.Contractors : null, col.Ref == null && col.Kind is Kind.Int or Kind.Decimal)).ToArray());
         foreach (var (i, col) in cols.Index())
         {
             // Below this width the table scrolls sideways instead of squeezing the columns.
             _grid.Columns[i].MinimumWidth = Math.Max(TextWidth(col.Title, Body) + S(24), S(col.Weight * 9));
+            // A contractor owns every row on the screen.
+            if (!_lookups.Office && col.Name == _register.Owner && col is { Ref: null } or { Ref: Registers.Contractors }) _grid.Columns[i].Visible = false;
             if (col.Kind == Kind.Text && _grid.Columns[i] is DataGridViewTextBoxColumn column) column.MaxInputLength = col.Size;
         }
         _grid.Edited += Touch;

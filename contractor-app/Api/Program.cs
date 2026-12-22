@@ -20,15 +20,15 @@ else
     builder.Services.AddScoped<IReportStore>(services =>
     {
         var user = services.GetRequiredService<IHttpContextAccessor>().HttpContext!.User;
-        return new SqlStore(database, user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "", user.IsInRole("office"));
+        return new SqlStore(database, user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "", user.IsInRole("office") ? null : user.FindFirstValue("contractor") ?? "");
     });
 }
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.RespectNullableAnnotations = Rules.Json.RespectNullableAnnotations);
 builder.Services.AddAuthentication(BearerTokenDefaults.AuthenticationScheme).AddBearerToken(o => o.BearerTokenExpiration = TimeSpan.FromHours(12));
 builder.Services.AddAuthorization(o =>
 {
+    // What a contractor may reach is decided in SqlStore, which gets the name from the token.
     o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
-    o.AddPolicy("office", p => p.RequireRole("office"));
 });
 builder.Services.AddRateLimiter(o =>
 {
@@ -52,7 +52,7 @@ async Task<bool?> Check(string user, string password)
     // Also keeps out the weaker passwords brought over from the old system; those work in the office only, not from the internet.
     Passwords.Check(user, password);
     if (user.Trim() == "" || user.Equals("sa", StringComparison.OrdinalIgnoreCase)) return null;
-    return (await SqlStore.Login(AsUser(user, password), user, allowAdmin: false))?.Office;
+    return await SqlStore.Login(AsUser(user, password), allowAdmin: false);
 }
 // Not pooled: a pooled connection would still open after the user was blocked.
 string AsUser(string user, string password) => new SqlConnectionStringBuilder(database) { IntegratedSecurity = false, UserID = user, Password = password, Pooling = false }.ConnectionString;
@@ -82,7 +82,9 @@ app.MapPost("/api/login", async (Login login, HttpContext http) =>
         app.Logger.LogWarning("Failed login for {User} from {Address}", login.UserId, http.Connection.RemoteIpAddress);
         return Results.Unauthorized();
     }
-    var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, login.UserId), new(ClaimTypes.Role, office ? "office" : "contractor")], BearerTokenDefaults.AuthenticationScheme);
+    var contractor = office ? null : await SqlStore.ContractorOf(database!, login.UserId);
+    if (contractor == "") return Results.BadRequest(new[] { "نام کاربری شما به هیچ پیمانکاری وصل نیست. از دفتر بخواهید آن را تنظیم کند." });
+    var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, login.UserId), contractor == null ? new(ClaimTypes.Role, "office") : new("contractor", contractor)], BearerTokenDefaults.AuthenticationScheme);
     return Results.SignIn(new ClaimsPrincipal(identity));
 }).AllowAnonymous().RequireRateLimiting("login");
 
@@ -107,7 +109,7 @@ app.MapPut("/api/reports/{date}", async (DateOnly date, DailyReport report, IRep
     return Results.Ok(await store.Save(report));
 });
 
-var tables = app.MapGroup("/api/tables/{table}").RequireAuthorization("office").AddEndpointFilter((call, next) =>
+var tables = app.MapGroup("/api/tables/{table}").AddEndpointFilter((call, next) =>
 {
     Registers.Find((string)call.HttpContext.Request.RouteValues["table"]!); // refuses any table that is not a register
     return next(call);

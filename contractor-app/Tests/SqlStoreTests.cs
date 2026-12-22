@@ -11,7 +11,7 @@ public class PreparedFactAttribute : FactAttribute
 public class SqlStoreTests
 {
     static readonly DateOnly Day = new(2090, 1, 1);
-    readonly SqlStore _store = new(PreparedFactAttribute.Database ?? "", "tester", true);
+    readonly SqlStore _store = new(PreparedFactAttribute.Database ?? "", "tester", null);
 
     static object? Sql(string sql)
     {
@@ -95,7 +95,7 @@ public class SqlStoreTests
             Assert.All(page.Rows, r => Assert.Equal(register.Columns.Length, r.Values.Length));
             await _store.GetRows(register.Name, "50%_[x", 0);
             await _store.GetChoices(register.Name);
-            foreach (var c in register.Columns.Where(c => c.Kind == Kind.Text && !register.ReadOnly))
+            foreach (var c in register.Columns.Where(c => c.Kind == Kind.Text && !c.Side && !register.ReadOnly))
                 Assert.True((int)Sql($"SELECT CAST(COL_LENGTH('dbo.{register.Name}', '{c.Name}') AS int)")! == c.Size * 2, $"{register.Name}.{c.Name}");
         }
     }
@@ -111,7 +111,7 @@ public class SqlStoreTests
         await Assert.ThrowsAsync<ConflictException>(() => _store.SaveRows(table, [new(row.Id, row.Version, Values("zz test 3"))]));
 
         const string receipts = "Tbl_WareHouseInput";
-        await _store.SaveRows(receipts, [new(0, "", ["2090-01-01", $"{row.Id}", "12.5", "", "", "", "", "", "", "zz test"])]);
+        await _store.SaveRows(receipts, [new(0, "", ["2090-01-01", $"{row.Id}", "12.5", "", "", "", "", "", "", "zz test", ""])]);
         Assert.Equal("12.5", Assert.Single((await _store.GetRows("Stock", "zz test 2", 0)).Rows).Values[6]);
         row = Assert.Single((await _store.GetRows(table, "zz test", 0)).Rows);
         await Assert.ThrowsAsync<StoreException>(() => _store.SaveRows(table, [new(row.Id, row.Version, null)]));

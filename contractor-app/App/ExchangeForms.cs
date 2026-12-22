@@ -14,7 +14,7 @@ static class ExchangeFiles
         if (open.ShowDialog(owner) != DialogResult.OK) return false;
         try
         {
-            using var form = new ImportForm(store, Exchange.Read(File.ReadAllBytes(open.FileName)));
+            using var form = new ImportForm(store, Exchange.Open(open.FileName));
             form.ShowDialog(owner);
             return form.Written;
         }
@@ -32,8 +32,10 @@ class ExportForm : Form
     /// <summary>The name in the last file made, otherwise the one the form was opened with.</summary>
     public string Contractor { get; private set; }
 
-    public ExportForm(IReportStore store, string contractor)
+    public ExportForm(IReportStore store, string contractor, Lookups lookups)
     {
+        // A contractor has one name; the office picks from its list.
+        if (!lookups.Office && lookups.Contractors is [var only]) contractor = only;
         Contractor = contractor;
         Text = "خروجی گزارش‌ها";
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
@@ -42,7 +44,10 @@ class ExportForm : Form
 
         void Place(Control c, int x, int y, int width, int height) { c.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(c); }
         var today = DateOnly.FromDateTime(DateTime.Today);
-        var name = new TextBox { Text = contractor, BorderStyle = BorderStyle.None, MaxLength = 50, AccessibleName = "نام پیمانکار" };
+        var name = new ComboBox { DropDownStyle = lookups.Office ? ComboBoxStyle.DropDownList : ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat, MaxLength = 50, AccessibleName = "نام پیمانکار" };
+        name.Items.AddRange([.. lookups.Contractors]);
+        if (lookups.Office) name.SelectedItem = contractor;
+        else name.Text = contractor;
         var from = new TextBox { Text = Shamsi.Short(today.AddDays(-29)), BorderStyle = BorderStyle.None, MaxLength = 10, AccessibleName = "از تاریخ" };
         var to = new TextBox { Text = Shamsi.Short(today), BorderStyle = BorderStyle.None, MaxLength = 10, AccessibleName = "تا تاریخ" };
         var (fromField, toField) = (new Field(from), new Field(to));
@@ -52,7 +57,7 @@ class ExportForm : Form
         var progress = new ProgressBar { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
 
         Controls.Add(progress);
-        Place(new Label { Text = "گزارش‌های روزانه این بازه در یک فایل ذخیره می‌شود.", ForeColor = Mute }, 32, 20, 336, 24);
+        Place(new Label { Text = "گزارش‌های این بازه و همه ردیف‌های این پیمانکار", ForeColor = Mute }, 32, 20, 336, 24);
         Place(new Label { Text = "نام پیمانکار", ForeColor = Mute }, 32, 56, 336, 22);
         Place(new Field(name), 32, 78, 336, 34);
         Place(new Label { Text = "از تاریخ", ForeColor = Mute }, 208, 122, 160, 22);
@@ -81,17 +86,18 @@ class ExportForm : Form
             (make.Enabled, close.Enabled, progress.Visible) = (false, false, true);
             try
             {
-                var (data, days) = await Task.Run(async () =>
+                var (data, days, rows) = await Task.Run(async () =>
                 {
                     var made = await Exchange.Export(store, used, first, last);
                     // Read back, so a file the office cannot open is never handed out.
-                    return (made, Exchange.Read(made).Reports.Count);
+                    var file = Exchange.Read(made);
+                    return (made, file.Reports.Count, file.Tables.Values.Sum(t => t.Count));
                 });
                 using var save = new SaveFileDialog { Filter = ExchangeFiles.Filter, DefaultExt = "gozaresh", FileName = FileName(used, first, last) };
                 if (save.ShowDialog(this) != DialogResult.OK) return;
                 await File.WriteAllBytesAsync(save.FileName, data);
                 Contractor = used;
-                Show(days == 0 ? "فایل ذخیره شد. در این بازه گزارشی نبود و فایل فقط فهرست‌ها را دارد." : Shamsi.Digits($"فایل با {days} گزارش ذخیره شد."), false);
+                Show(days + rows == 0 ? "فایل ذخیره شد. گزارش یا ردیفی نبود و فایل فقط فهرست‌ها را دارد." : Shamsi.Digits($"فایل با {days} گزارش و {rows} ردیف ذخیره شد."), false);
             }
             catch (StoreException e) { Show(e.Message, true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Show("فایل ذخیره نشد. فضای دیسک و دسترسی به پوشه را بررسی کنید.", true); }
@@ -109,7 +115,9 @@ class ExportForm : Form
 class ImportForm : Form
 {
     static readonly string[] States = ["جدید", "بدون تغییر", "متفاوت", "نامعتبر"];
-    static readonly string[] Actions = ["رد شدن", "افزودن", "جایگزینی کل روز", "جایگزینی فعالیت‌ها"];
+    static readonly string[] Actions = ["رد شدن", "افزودن", "جایگزینی کل روز", "جایگزینی ردیف‌های پیمانکار"];
+
+    static readonly string[] RowActions = ["رد شدن", "افزودن", "جایگزینی"];
 
     readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
     readonly Label _message = new() { Dock = DockStyle.Top, Height = S(36), Visible = false, BackColor = BadPage, ForeColor = Bad, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(20), 0, S(20), 0), AutoEllipsis = true };
@@ -149,47 +157,74 @@ class ImportForm : Form
         FormClosing += (_, e) => e.Cancel = _progress.Visible;
 
         List<ImportDay> days = [];
-        EntryGrid? grid = null;
+        List<ImportRow> rows = [];
+        List<EntryGrid> grids = [];
+        // Changed rows wait for a decision; this takes it for all of them at once.
+        var all = new ActionButton("جایگزینی همه موارد متفاوت", Look.Quiet) { Dock = DockStyle.Right, Visible = false };
+        bottom.Controls.Add(all);
+        bottom.Controls.SetChildIndex(all, 1);
         void Count()
         {
-            var writing = days.Count(d => d.Action != DayAction.Skip);
-            _apply.Enabled = writing > 0;
-            _summary.Text = Shamsi.Digits($"{writing} روز از {days.Count} روز نوشته می‌شود.");
+            var (writing, adding) = (days.Count(d => d.Action != DayAction.Skip), rows.Count(r => r.Action != DayAction.Skip));
+            _apply.Enabled = writing + adding > 0;
+            _summary.Text = Shamsi.Digits($"{writing} روز از {days.Count} روز و {adding} ردیف از {rows.Count} ردیف نوشته می‌شود.");
         }
 
-        Shown += async (_, _) => await Busy("در حال مقایسه با گزارش‌های موجود...", async () =>
+        Shown += async (_, _) => await Busy("در حال مقایسه با داده‌های موجود...", async () =>
         {
             days = await Task.Run(() => Exchange.Compare(store, file));
+            rows = await Task.Run(() => Exchange.CompareRows(store, file));
             Written = Exchange.TakesLookups(store, file);
-            if (days.Count == 0)
+            if (days.Count + rows.Count == 0)
             {
-                table.Controls.Add(new Label { Text = "این فایل گزارشی ندارد.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
+                table.Controls.Add(new Label { Text = "این فایل گزارش یا ردیفی ندارد.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
                 _summary.Text = Written ? "فهرست‌های این رایانه به‌روز شد." : "چیزی برای نوشتن نیست.";
                 return;
             }
-            grid = Days(days);
-            grid.Edited += () => { ShowMessage(""); Count(); };
-            grid.Rejected += _ => ShowMessage("این اقدام برای این روز ممکن نیست. روز جدید فقط افزوده می‌شود و روز نامعتبر یا بدون تغییر فقط رد می‌شود.");
-            table.Controls.Add(grid);
+            if (days.Count > 0) grids.Add(Days(days));
+            if (rows.Count > 0) grids.Add(Rows(rows));
+            foreach (var grid in grids)
+            {
+                grid.Edited += () => { ShowMessage(""); Count(); };
+                grid.Rejected += _ => ShowMessage("این اقدام اینجا ممکن نیست. مورد جدید فقط افزوده می‌شود و مورد نامعتبر یا بدون تغییر فقط رد می‌شود.");
+            }
+            // Days above, rows below, each with half of the window.
+            var parts = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = grids.Count };
+            foreach (var (i, grid) in grids.Index())
+            {
+                parts.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                parts.Controls.Add(grid, 0, i);
+            }
+            table.Controls.Add(parts);
+            all.Visible = days.Any(d => d.State == DayState.Different) || rows.Any(r => r.State == DayState.Different);
             Count();
         });
 
+        all.Click += (_, _) =>
+        {
+            foreach (var day in days.Where(d => d.State == DayState.Different)) day.Action = DayAction.ReplaceOwn;
+            foreach (var row in rows.Where(r => r.State == DayState.Different)) row.Action = DayAction.Replace;
+            grids.ForEach(g => g.Invalidate());
+            Count();
+        };
+
         _apply.Click += async (_, _) =>
         {
-            grid!.EndEdit();
+            grids.ForEach(g => g.EndEdit());
             if (!_apply.Enabled) return;
-            _apply.Enabled = false;
-            grid.ReadOnly = true;
+            _apply.Enabled = all.Enabled = false;
+            grids.ForEach(g => g.ReadOnly = true);
             await Busy("در حال نوشتن...", async () =>
             {
                 var result = await Task.Run(() => Exchange.Apply(store, file, days));
-                Written |= result.Saved > 0;
+                var written = await Task.Run(() => Exchange.ApplyRows(store, file, rows));
+                Written |= result.Saved + written.Saved > 0;
                 foreach (var day in days)
                     if (result.Errors.TryGetValue(day.Incoming.ReportDate, out var error)) day.Problems.Insert(0, "نوشته نشد: " + error);
-                grid.Invalidate();
-                _summary.Text = Shamsi.Digits($"{result.Saved} روز نوشته شد، {result.Skipped} روز رد شد، {result.Errors.Count} روز نوشته نشد.");
-                if (result.Errors.Count > 0)
-                    ShowMessage("دلیل هر روز نوشته‌نشده در ستون «مشکل» آمده است." + (result.Conflicts > 0 ? Shamsi.Digits($" {result.Conflicts} روز را هم‌زمان کاربر دیگری تغییر داده است.") : "") + " برای تلاش دوباره همین فایل را باز کنید.");
+                grids.ForEach(g => g.Invalidate());
+                _summary.Text = Shamsi.Digits($"روزها: {result.Saved} نوشته، {result.Skipped} رد شده، {result.Errors.Count} نوشته‌نشده. ردیف‌ها: {written.Saved} نوشته، {written.Skipped} رد شده، {written.Failed} نوشته‌نشده.");
+                if (result.Errors.Count + written.Failed > 0)
+                    ShowMessage("دلیل هر مورد نوشته‌نشده در ستون «مشکل» آمده است." + (result.Conflicts > 0 ? Shamsi.Digits($" {result.Conflicts} روز را هم‌زمان کاربر دیگری تغییر داده است.") : "") + " برای تلاش دوباره همین فایل را باز کنید.");
             });
         };
     }
@@ -223,6 +258,20 @@ class ImportForm : Form
             d.Action = action;
             return true;
         }, Actions));
+
+
+    static EntryGrid Rows(List<ImportRow> rows) => EntryGrid.For(rows,
+        new("فهرست", 14, r => r.Register.Title),
+        new("ردیف", 34, r => r.Title),
+        new("وضعیت", 11, r => States[(int)r.State]),
+        new("مشکل", 44, r => string.Join(" ", r.Problems)),
+        new("اقدام", 17, r => RowActions[(int)r.Action], (r, v) =>
+        {
+            var action = (DayAction)Array.IndexOf(RowActions, v);
+            if (!r.Allowed.Contains(action)) return false;
+            r.Action = action;
+            return true;
+        }, RowActions));
 
     static string Present(DailyReport r) => Shamsi.Digits($"{r.ManPower.Sum(m => m.Present())}");
 }
