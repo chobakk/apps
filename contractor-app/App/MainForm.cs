@@ -553,7 +553,7 @@ class MainForm : Form
 
     Control CheckCard()
     {
-        var card = new Card { Dock = DockStyle.Left, Width = S(270), Padding = new Padding(S(16), S(10), S(16), S(10)) };
+        var card = new Card { Dock = DockStyle.Left, Width = S(244), Padding = new Padding(S(16), S(10), S(16), S(10)) };
         card.Controls.Add(_checks = new Drawing((g, r) =>
         {
             Ui.Text(g, "آماده ارسال؟", Heading, r with { Height = S(24) }, Ink, TextFormatFlags.Right);
@@ -618,7 +618,7 @@ class MainForm : Form
         }
 
         var number = new TextBox { Text = _report.ReportNo, MaxLength = 20, BorderStyle = BorderStyle.None };
-        _number = Add("شماره گزارش", 108, number);
+        _number = Add("شماره", 108, number);
         number.TextChanged += (_, _) => { _report.ReportNo = number.Text; _number.Invalid = false; Touch(number); };
         var shift = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
         shift.Items.AddRange(Shifts.Prepend("").Append(weather.WorkShift).Distinct().ToArray());
