@@ -42,8 +42,8 @@ class LoginForm : Form
         Place(_enter, 482, 38);
         Place(_test, 482, 38);
         _test.Width = TextWidth(_test.Text, Bold) + S(32);
-        _sample.SetBounds(S(200), S(528), S(171), S(32));
-        _setup.SetBounds(S(29), S(528), S(171), S(32));
+        _sample.SetBounds(S(185), S(528), S(186), S(32));
+        _setup.SetBounds(S(29), S(528), S(156), S(32));
         Controls.AddRange(_sample, _setup);
         AcceptButton = _enter;
         ShowWhole(this, () => Task.CompletedTask);
