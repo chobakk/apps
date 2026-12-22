@@ -64,7 +64,7 @@ class ReportsPage : Panel
         _options.Controls.Clear();
         void Add(string caption, int width, Control input)
         {
-            _options.Controls.Add(new Label { Text = caption, ForeColor = Mute, Size = new Size(TextWidth(caption, Body) + S(10), S(36)), Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft });
+            _options.Controls.Add(new Label { Text = caption, ForeColor = Mute, AutoSize = true, MinimumSize = new Size(0, S(36)), Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft });
             _options.Controls.Add(new Field(input) { Size = new Size(S(width), S(36)), Margin = new Padding(0, 0, S(12), 0) });
         }
         if (kind.Invoice)

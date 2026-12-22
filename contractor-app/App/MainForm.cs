@@ -512,7 +512,7 @@ class MainForm : Form
         {
             var field = new Field(input) { Size = new Size(S(width), S(36)), Margin = new Padding(0, S(4), S(8), 0) };
             input.AccessibleName = caption;
-            fields.Controls.Add(new Label { Text = caption, ForeColor = Mute, Size = new Size(TextWidth(caption, Body) + S(10), S(36)), Margin = new Padding(0, S(4), 0, 0), TextAlign = ContentAlignment.MiddleLeft });
+            fields.Controls.Add(new Label { Text = caption, ForeColor = Mute, AutoSize = true, MinimumSize = new Size(0, S(36)), Margin = new Padding(0, S(4), 0, 0), TextAlign = ContentAlignment.MiddleLeft });
             fields.Controls.Add(field);
             return field;
         }
