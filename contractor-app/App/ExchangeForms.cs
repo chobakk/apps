@@ -39,7 +39,7 @@ class ExportForm : Form
         Contractor = contractor;
         Text = "خروجی گزارش‌ها";
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
-        (RightToLeft, StartPosition, FormBorderStyle, MaximizeBox, MinimizeBox, ShowInTaskbar) = (RightToLeft.Yes, FormStartPosition.CenterParent, FormBorderStyle.FixedDialog, false, false, false);
+        (Icon, RightToLeft, StartPosition, FormBorderStyle, MaximizeBox, MinimizeBox, ShowInTaskbar) = (AppIcon, RightToLeft.Yes, FormStartPosition.CenterParent, FormBorderStyle.FixedDialog, false, false, false);
         ClientSize = new Size(S(400), S(312));
 
         void Place(Control c, int x, int y, int width, int height) { c.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(c); }
@@ -132,7 +132,7 @@ class ImportForm : Form
     {
         Text = "ورود گزارش‌ها از فایل";
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
-        (RightToLeft, StartPosition, MinimizeBox, ShowInTaskbar) = (RightToLeft.Yes, FormStartPosition.CenterParent, false, false);
+        (Icon, RightToLeft, StartPosition, MinimizeBox, ShowInTaskbar) = (AppIcon, RightToLeft.Yes, FormStartPosition.CenterParent, false, false);
         var screen = Screen.PrimaryScreen!.WorkingArea.Size;
         Size = new Size(Math.Min(S(1060), screen.Width), Math.Min(S(620), screen.Height));
         MinimumSize = new Size(Math.Min(S(820), screen.Width), Math.Min(S(400), screen.Height));

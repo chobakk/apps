@@ -161,7 +161,7 @@ class AskForm : Form
     {
         Text = title;
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
-        (RightToLeft, StartPosition, FormBorderStyle, MaximizeBox, MinimizeBox, ShowInTaskbar) = (RightToLeft.Yes, FormStartPosition.CenterParent, FormBorderStyle.FixedDialog, false, false, false);
+        (Icon, RightToLeft, StartPosition, FormBorderStyle, MaximizeBox, MinimizeBox, ShowInTaskbar) = (AppIcon, RightToLeft.Yes, FormStartPosition.CenterParent, FormBorderStyle.FixedDialog, false, false, false);
         var y = 20;
         void Place(Control c, int x, int width, int height) { c.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(c); }
         foreach (var (caption, value, secret) in inputs)

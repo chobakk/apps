@@ -38,7 +38,7 @@ class MainForm : Form
     {
         (_store, _source, _user, _lastDay, _report) = (store, source, user, _today, new DailyReport { ReportDate = _today });
         Text = "سامانه پیمانکاران";
-        (RightToLeft, Font, StartPosition) = (RightToLeft.Yes, Body, FormStartPosition.CenterScreen);
+        (Icon, RightToLeft, Font, StartPosition) = (AppIcon, RightToLeft.Yes, Body, FormStartPosition.CenterScreen);
         var screen = Screen.PrimaryScreen!.WorkingArea.Size;
         Size = new Size(Math.Min(S(1400), screen.Width), Math.Min(S(880), screen.Height));
         MinimumSize = new Size(Math.Min(S(1180), screen.Width), Math.Min(S(680), screen.Height));

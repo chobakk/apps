@@ -19,7 +19,7 @@ class SetupForm : Form
         _old = new OldSystem(connectionString);
         Text = "راه‌اندازی و انتقال داده";
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
-        (RightToLeft, StartPosition, FormBorderStyle, MaximizeBox, MinimizeBox) = (RightToLeft.Yes, FormStartPosition.CenterParent, FormBorderStyle.FixedDialog, false, false);
+        (Icon, RightToLeft, StartPosition, FormBorderStyle, MaximizeBox, MinimizeBox) = (AppIcon, RightToLeft.Yes, FormStartPosition.CenterParent, FormBorderStyle.FixedDialog, false, false);
         ClientSize = new Size(S(720), S(540));
         Controls.Add(_body);
         Controls.Add(_progress);

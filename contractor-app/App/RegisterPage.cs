@@ -390,7 +390,7 @@ class PickForm : Form
     {
         Text = title;
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
-        (RightToLeft, StartPosition, MinimizeBox, MaximizeBox, ShowInTaskbar, KeyPreview) = (RightToLeft.Yes, FormStartPosition.CenterParent, false, false, false, true);
+        (Icon, RightToLeft, StartPosition, MinimizeBox, MaximizeBox, ShowInTaskbar, KeyPreview) = (AppIcon, RightToLeft.Yes, FormStartPosition.CenterParent, false, false, false, true);
         (ClientSize, Padding) = (new Size(S(480), S(460)), new Padding(S(16)));
         var box = new TextBox { BorderStyle = BorderStyle.None, AccessibleName = "جستجو", PlaceholderText = "بخشی از نام یا کد را بنویسید" };
         var (pick, cancel) = (new ActionButton("انتخاب", Look.Primary) { Dock = DockStyle.Left, DialogResult = DialogResult.OK }, new ActionButton("انصراف") { Dock = DockStyle.Left, DialogResult = DialogResult.Cancel });
