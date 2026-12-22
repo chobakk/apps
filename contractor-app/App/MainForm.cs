@@ -329,7 +329,7 @@ class MainForm : Form
     void SaveExcel()
     {
         _grid?.EndEdit();
-        try { ExcelFile.Save(this, ReportsPage.DayName(_report), Reports.DayTabs([_report], _lookups)); }
+        try { ExcelFile.Save(this, $"{ReportsPage.DayName(_report)} {Reports.Own(_lookups)}".Trim(), Reports.DayTabs([_report], _lookups)); }
         catch (StoreException e) { ShowMessage(e.Message); }
     }
 

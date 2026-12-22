@@ -85,7 +85,7 @@ class ReportsPage : Panel, IShortcuts
         };
         _excel.Click += (_, _) =>
         {
-            try { ExcelFile.Save(this, FileName(), _sheet!.Days == null ? [new(_kind.Title, _sheet.Columns, Excel.Cells(_sheet.Rows.Concat(_sheet.Sums)))]
+            try { ExcelFile.Save(this, _sheet!.Days == null ? FileName() : $"{FileName()} {Reports.Own(_lookups)}".Trim(), _sheet!.Days == null ? [new(_kind.Title, _sheet.Columns, Excel.Cells(_sheet.Rows.Concat(_sheet.Sums)))]
                 : Reports.DayTabs(ChosenDays(), _lookups, Chosen().Select(i => _sheet.Rows[i])), _sheet.English); }
             catch (StoreException e) { ShowMessage(e.Message); }
         };

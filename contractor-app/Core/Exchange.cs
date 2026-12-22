@@ -15,9 +15,15 @@ public record ExchangeFile(string Contractor, DateOnly From, DateOnly To, DateTi
     public Dictionary<string, List<Choice>> Choices { get; init; } = [];
     /// <summary>The names of the values in the rows, by register.</summary>
     public Dictionary<string, string[]> Columns { get; init; } = [];
-    /// <summary>Came from Excel: each row names its contractor itself, and a day that differs is replaced as a whole or not at all.</summary>
+    /// <summary>Came from Excel. The names of jobs and machines are already looked up in the lists here.</summary>
     [JsonIgnore]
-    public bool WholeDays { get; init; }
+    public bool Excel { get; init; }
+    /// <summary>An Excel file of the office: each row names its contractor itself, and a day that differs is replaced as a whole or not at all.</summary>
+    [JsonIgnore]
+    public bool WholeDays => Excel && Contractor == "";
+    /// <summary>What could not be read from Excel. A day with an entry here is never written.</summary>
+    [JsonIgnore]
+    public Dictionary<DateOnly, List<string>> Unread { get; init; } = [];
 }
 
 /// <summary>A row without its owner, whom the file names. A value that points at another carried row is the key of that row.</summary>
@@ -28,7 +34,7 @@ public enum DayState { New, Same, Different, Invalid }
 public enum DayAction { Skip, Add, Replace, ReplaceOwn }
 
 /// <summary>One day of a file next to what the receiving store has. Current has version 0 when the store has no report.</summary>
-public class ImportDay(DailyReport incoming, DailyReport current, DayState state, List<string> problems, bool whole = false)
+public class ImportDay(DailyReport incoming, DailyReport current, DayState state, List<string> problems, DayAction? only = null)
 {
     public DailyReport Incoming { get; } = incoming;
     public DailyReport Current { get; } = current;
@@ -39,7 +45,7 @@ public class ImportDay(DailyReport incoming, DailyReport current, DayState state
     public DayAction[] Allowed => State switch
     {
         DayState.New => [DayAction.Skip, DayAction.Add],
-        DayState.Different => whole ? [DayAction.Skip, DayAction.Replace] : [DayAction.Skip, DayAction.ReplaceOwn, DayAction.Replace],
+        DayState.Different => only is { } one ? [DayAction.Skip, one] : [DayAction.Skip, DayAction.ReplaceOwn, DayAction.Replace],
         _ => [DayAction.Skip],
     };
 }
@@ -193,22 +199,26 @@ public static class Exchange
             // In the office every row carries its contractor, so a corrected file can replace exactly those rows later.
             if (Own(store)) Sign(incoming, file.Contractor, "");
             else Sign(incoming, "", file.Contractor);
-            var current = existing.Contains(incoming.ReportDate) ? await store.Get(incoming.ReportDate) : new DailyReport { ReportDate = incoming.ReportDate };
+            var current = existing.Contains(incoming.ReportDate) || !here.Office ? await store.Get(incoming.ReportDate) : new DailyReport { ReportDate = incoming.ReportDate };
             // Files from the office have no notes, and that is no reason to lose the ones written here.
             if (incoming.Comments is { Client: "", Contractor: "", Hse: "" }) incoming.Comments = current.Comments;
             var notes = !Own(store) && !here.Office && incoming.Comments is not { Client: "", Contractor: "", Hse: "" };
             if (notes) incoming.Comments = new();
             if (!Own(store) && !here.Office && current.ReportNo != "") (incoming.ReportNo, incoming.Weather) = (current.ReportNo, current.Weather);
-            if (incoming.ReportNo == "" && file.WholeDays) incoming.ReportNo = current.ReportNo != "" ? current.ReportNo : await store.GetNumber(incoming.ReportDate);
-            var problems = Rules.Validate(incoming);
-            // The store would put the contractor's own name on them.
-            if (file.WholeDays && !here.Office && incoming.Narratives.Select(n => n.SubContractor).Concat(incoming.ManPower.Select(m => m.SubContractor)).Concat(incoming.Machinery.Select(m => m.SubContractor)).Any(n => n.Trim() != "" && !here.Contractors.Contains(n.Trim())))
-                problems.Add("این روز ردیف پیمانکار دیگری دارد و با نام کاربری شما وارد نمی‌شود.");
+            // Several contractors hand in a file for one day, and the head of the day is the office's.
+            var part = file.Excel && !file.WholeDays && !Own(store);
+            var dropped = part && current.Version != 0 && incoming.Comments is not { Client: "", Contractor: "", Hse: "" } && Head(new() { Comments = incoming.Comments }) != Head(new() { Comments = current.Comments });
+            if (part && current.Version != 0) (incoming.Weather, incoming.Comments) = (current.Weather, current.Comments);
+            if (file.Excel && (part || incoming.ReportNo == "") && (current.ReportNo != "" ? current.ReportNo : await store.GetNumber(incoming.ReportDate)) is { Length: > 0 } number) incoming.ReportNo = number;
+            List<string> problems = [.. file.Unread.GetValueOrDefault(incoming.ReportDate, []), .. Rules.Validate(incoming)];
+            if (part && here.Office && !here.Contractors.Contains(file.Contractor)) problems.Add($"«{file.Contractor}» در فهرست پیمانکاران نیست.");
+            var names = incoming.Narratives.Select(n => n.SubContractor).Concat(incoming.ManPower.Select(m => m.SubContractor)).Concat(incoming.Machinery.Select(m => m.SubContractor)).Select(n => n.Trim()).Where(n => n != "").Distinct().ToList();
+            if (file.Excel && !file.WholeDays && names.Any(n => n != file.Contractor)) problems.Add($"این فایل مال «{file.Contractor}» است، ولی این روز ردیف پیمانکار دیگری دارد.");
             var used = Clean(incoming);
             // The same code can mean another job in another database. An Excel file has names, already looked up in the lists here.
-            foreach (var id in file.WholeDays ? [] : used.ManPower.Select(m => m.JobId).Distinct())
+            foreach (var id in file.Excel ? [] : used.ManPower.Select(m => m.JobId).Distinct())
                 Code("شغلی", id, file.Lookups.JobTitles.Find(j => j.Id == id)?.Name, here.JobTitles.Find(j => j.Id == id)?.Name, problems);
-            foreach (var id in file.WholeDays ? [] : used.Machinery.Select(m => m.MachinId).Distinct())
+            foreach (var id in file.Excel ? [] : used.Machinery.Select(m => m.MachinId).Distinct())
                 Code("ماشین‌آلات", id, file.Lookups.Machines.Find(m => m.Id == id)?.Name, here.Machines.Find(m => m.Id == id)?.Name, problems);
 
             var (mine, all) = (Rows(current, file.Contractor), Rows(current, null));
@@ -232,8 +242,17 @@ public static class Exchange
                 if (state == DayState.Different && unnamed > 0) problems.Add(Shamsi.Digits($"«جایگزینی ردیف‌های پیمانکار» {unnamed} ردیف فعلی بدون نام پیمانکار را نگه می‌دارد."));
                 if (!sameHead) problems.Add("شماره گزارش، هوا یا یادداشت‌ها فرق دارد و فقط با «جایگزینی کل روز» عوض می‌شود.");
             }
+            if (file.Excel && state is DayState.New or DayState.Different)
+            {
+                if (state == DayState.Different)
+                    problems.Add(part ? Shamsi.Digits($"از «{file.Contractor}» اینجا {Lines(current, file.Contractor)} ردیف هست و در فایل {Lines(incoming)} ردیف. جایگزینی فقط همین ردیف‌ها را عوض می‌کند.")
+                        : Shamsi.Digits($"این روز اینجا {Lines(current)} ردیف دارد و در فایل {Lines(incoming)} ردیف. جایگزینی، ردیف‌های اینجا را پاک می‌کند."));
+                if (incoming.Narratives.Count(n => n.Qty == 0) is > 0 and var empty) problems.Add(Shamsi.Digits($"{empty} فعالیت مقدار ندارد."));
+                if (here.Office && string.Join("، ", names.Except(here.Contractors)) is { Length: > 0 } unknown) problems.Add($"در فهرست پیمانکاران نیست: {unknown}");
+            }
+            if (dropped) problems.Add("یادداشت‌های این فایل وارد نمی‌شود، چون این روز اینجا ثبت شده است. اگر لازم است، آن‌ها را دستی بنویسید.");
             if (notes) problems.Add("یادداشت‌ها وارد نمی‌شود، چون آن‌ها را فقط دفتر می‌نویسد.");
-            days.Add(new(incoming, current, state, problems, file.WholeDays));
+            days.Add(new(incoming, current, state, problems, !file.Excel ? null : part ? DayAction.ReplaceOwn : DayAction.Replace));
         }
         return days;
     }
@@ -290,6 +309,12 @@ public static class Exchange
     }
 
     static bool Belongs(string name, string contractor) => name.Trim() == contractor;
+
+    static int Lines(DailyReport r, string? contractor = null)
+    {
+        var c = Clean(r);
+        return c.Narratives.Count(n => contractor == null || Belongs(n.SubContractor, contractor)) + c.ManPower.Count(m => contractor == null || Belongs(m.SubContractor, contractor)) + c.Machinery.Count(m => contractor == null || Belongs(m.SubContractor, contractor));
+    }
 
     static string Head(DailyReport r) => Content(new() { ReportNo = r.ReportNo, Weather = r.Weather, Comments = r.Comments });
 

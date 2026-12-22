@@ -186,6 +186,127 @@ public class ContractorTests : OldDatabase
     }
 
     [SqlFact]
+    public async Task Excel_file_is_added_once_and_only_with_the_own_rows()
+    {
+        await Prepare();
+        await Sql(_new, "INSERT Tbl_JobTitle (JobTitleFA) VALUES ('Welder')");
+        var (office, alpha, beta) = (As(null), As("Alpha"), As("Beta"));
+        var job = (await office.GetLookups()).JobTitles[0].Id;
+        DailyReport Make(DateOnly day, string contractor, int people) => new()
+        {
+            ReportDate = day, ReportNo = $"T-{day.Day:D4}", Narratives = [new() { Activity = "x", Qty = 1.5m, SubContractor = contractor }], ManPower = [new() { JobId = job, LocalDay = people, SubContractor = contractor }],
+        };
+        async Task<ExchangeFile> File(IReportStore reader, params DailyReport[] days) => Reports.ReadDays(Excel.File(Reports.DayTabs([.. days], await office.GetLookups())), DateTime.UtcNow, await reader.GetLookups());
+        async Task<(int Saved, DayState[] States)> Bring(IReportStore to, ExchangeFile file)
+        {
+            var days = await Exchange.Compare(to, file);
+            var result = await Exchange.Apply(to, file, days);
+            Assert.Empty(result.Errors);
+            return (result.Saved, [.. days.Select(d => d.State)]);
+        }
+        var next = Day.AddDays(1);
+        await beta.Save(Make(Day, "Beta", 5));
+
+        // Beta has already written on the first day; that is neither a conflict nor touched.
+        var mine = await File(alpha, Make(Day, "Alpha", 3), Make(next, "", 4));
+        Assert.Equal((2, "New,New"), (await Bring(alpha, mine)) is var first ? (first.Saved, string.Join(",", first.States)) : default);
+        Assert.Equal((0, "Same,Same"), (await Bring(alpha, mine)) is var again ? (again.Saved, string.Join(",", again.States)) : default);
+        Assert.Equal(["Alpha", "Beta"], (await office.Get(Day)).ManPower.Select(m => m.SubContractor).Order());
+        Assert.Equal("Alpha", Assert.Single((await office.Get(next)).Narratives).SubContractor);
+
+        // Rows of others are refused, and so is the whole day.
+        var foreign = Assert.Single(await Exchange.Compare(alpha, await File(alpha, Make(Day.AddDays(2), "Beta", 3))));
+        Assert.Equal(DayState.Invalid, foreign.State);
+
+        // A changed day waits for a choice, in the office too, and says what would go.
+        var changed = await File(office, Make(Day, "Alpha", 9));
+        Assert.Equal((0, "Different"), (await Bring(office, changed)) is var third ? (third.Saved, string.Join(",", third.States)) : default);
+        var chosen = await Exchange.Compare(office, changed);
+        Assert.Contains("پاک", string.Join(" ", chosen[0].Problems));
+        chosen[0].Action = DayAction.Replace;
+        Assert.Equal(1, (await Exchange.Apply(office, changed, chosen)).Saved);
+        Assert.Equal(9, Assert.Single((await office.Get(Day)).ManPower).LocalDay);
+        Assert.Equal((0, "Same"), (await Bring(office, changed)) is var fourth ? (fourth.Saved, string.Join(",", fourth.States)) : default);
+    }
+
+    /// <summary>Five sites without a connection each hand in one Excel file for the same day.</summary>
+    [SqlFact]
+    public async Task Excel_files_of_several_contractors_make_one_day()
+    {
+        await Prepare();
+        string[] names = ["Alpha", "Beta", "Gamma", "Delta", "Omega"];
+        await Sql(_new, """
+            INSERT Tbl_Contractor (ConName) VALUES ('Gamma'), ('Delta'), ('Omega');
+            INSERT Tbl_JobTitle (JobTitleFA) VALUES ('Welder'); INSERT Tbl_Machin (MachinFA) VALUES ('Crane');
+            INSERT Tbl_Narrative (ReportDate, ReportNo, Activity) VALUES ('2089-12-31', 'DR-0100', 'before');
+            """);
+        var office = As(null);
+        var lists = await office.GetLookups();
+        async Task<List<ImportDay>> Look(byte[] file) => await Exchange.Compare(office, Reports.ReadDays(file, DateTime.UtcNow, lists));
+        async Task<ExchangeResult> Bring(byte[] file, DayAction? choice = null)
+        {
+            var days = await Look(file);
+            if (choice is { } action) days.ForEach(d => d.Action = action);
+            return await Exchange.Apply(office, Reports.ReadDays(file, DateTime.UtcNow, lists), days);
+        }
+        async Task<byte[]> Send(IReportStore site) => Excel.File(Reports.DayTabs([await site.Get(Day)], await site.GetLookups()));
+
+        var blank = new LocalStore();
+        Assert.Throws<StoreException>(() => Reports.DayTabs([new() { ReportDate = Day }], blank.GetLookups().Result));
+
+        var (sites, files) = (new Dictionary<string, LocalStore>(), new Dictionary<string, byte[]>());
+        foreach (var (i, name) in names.Index())
+        {
+            // One file from the office brings the lists and the name.
+            var (site, first) = (sites[name] = new LocalStore(), Exchange.Read(await Exchange.Export(office, name, Day, Day)));
+            await Exchange.Apply(site, first, await Exchange.Compare(site, first));
+            var here = await site.GetLookups();
+            await site.Save(new()
+            {
+                ReportDate = Day, ReportNo = $"{i}", Weather = new() { SiteStatus = name }, Comments = new() { Contractor = name },
+                Narratives = [new() { Activity = name, Qty = i + 1 }], ManPower = [new() { JobId = here.JobTitles[0].Id, LocalDay = i + 1 }], Machinery = [new() { MachinId = here.Machines[0].Id, DayQty = i + 1 }],
+            });
+            files[name] = await Send(site);
+            Assert.Equal(DayState.Same, Assert.Single(await Exchange.Compare(site, Reports.ReadDays(files[name], DateTime.UtcNow, here))).State);
+            Assert.Equal((1, 0), await Bring(files[name]) is var r ? (r.Saved, r.Errors.Count) : default);
+        }
+        async Task Check(int alpha)
+        {
+            var day = await office.Get(Day);
+            var wanted = names.Select((n, i) => (n, i == 0 ? alpha : i + 1)).Order();
+            Assert.Equal(("DR-0101", "Alpha"), (day.ReportNo, day.Weather.SiteStatus));
+            Assert.Equal(wanted, day.Narratives.Select(n => (n.SubContractor, (int)n.Qty)).Order());
+            Assert.Equal(wanted, day.ManPower.Select(m => (m.SubContractor, m.LocalDay)).Order());
+            Assert.Equal(wanted, day.Machinery.Select(m => (m.SubContractor, m.DayQty)).Order());
+        }
+        await Check(1);
+        Assert.Contains("یادداشت", string.Join(" ", (await Look(files["Beta"]))[0].Problems));
+
+        // The same files again add nothing, whatever is chosen.
+        foreach (var file in files.Values) Assert.Equal(0, (await Bring(file, DayAction.Replace)).Saved);
+        await Check(1);
+
+        // A corrected file waits for a choice and then changes only its own rows.
+        var fix = await sites["Alpha"].Get(Day);
+        (fix.Narratives[0].Qty, fix.ManPower[0].LocalDay, fix.Machinery[0].DayQty, fix.Weather.SiteStatus) = (9, 9, 9, "other");
+        await sites["Alpha"].Save(fix);
+        var corrected = await Send(sites["Alpha"]);
+        var preview = Assert.Single(await Look(corrected));
+        Assert.Equal((DayState.Different, DayAction.Skip), (preview.State, preview.Action));
+        Assert.Equal([DayAction.Skip, DayAction.ReplaceOwn], preview.Allowed);
+        Assert.Equal(0, (await Bring(corrected)).Saved);
+        await Check(1);
+        Assert.Equal(1, (await Bring(corrected, DayAction.ReplaceOwn)).Saved);
+        await Check(9);
+
+        // Not with somebody else's name, and not under a name the office does not know.
+        Assert.Throws<StoreException>(() => Reports.ReadDays(corrected, DateTime.UtcNow, sites["Beta"].GetLookups().Result));
+        await Sql(_new, "DELETE Tbl_Contractor WHERE ConName = 'Omega'");
+        lists = await office.GetLookups();
+        Assert.Equal(DayState.Invalid, Assert.Single(await Look(files["Omega"])).State);
+    }
+
+    [SqlFact]
     public async Task Web_service_takes_the_contractor_from_the_login()
     {
         await Prepare();
