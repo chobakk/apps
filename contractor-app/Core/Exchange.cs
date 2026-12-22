@@ -24,6 +24,8 @@ public record ExchangeFile(string Contractor, DateOnly From, DateOnly To, DateTi
     /// <summary>What could not be read from Excel. A day with an entry here is never written.</summary>
     [JsonIgnore]
     public Dictionary<DateOnly, List<string>> Unread { get; init; } = [];
+    /// <summary>Made by the office to let this contractor choose a user name and password. Holds the lists and no work.</summary>
+    public bool Login { get; init; }
 }
 
 /// <summary>A row without its owner, whom the file names. A value that points at another carried row is the key of that row.</summary>
@@ -110,7 +112,7 @@ public static class Exchange
     static bool Own(IReportStore store) => store is LocalStore and not SampleStore;
 
     /// <summary>From the office the file gets only what belongs to the named contractor.</summary>
-    public static async Task<byte[]> Export(IReportStore store, string contractor, DateOnly from, DateOnly to)
+    public static async Task<byte[]> Export(IReportStore store, string contractor, DateOnly from, DateOnly to, bool login = false)
     {
         contractor = contractor.Trim();
         if (contractor.Length is < 1 or > 50) throw new StoreException("نام پیمانکار را وارد کنید (حداکثر ۵۰ نویسه).");
@@ -119,8 +121,9 @@ public static class Exchange
 
         var lookups = await store.GetLookups();
         if (!Own(store) && !lookups.Contractors.Contains(contractor)) throw new StoreException($"«{contractor}» در فهرست پیمانکاران نیست.");
+        if (login && !lookups.Office) throw new StoreException("فایل ورود را فقط دفتر می‌سازد.");
         var reports = new List<DailyReport>();
-        foreach (var day in (await store.GetDays(from, to)).Select(d => d.ReportDate).Distinct().Order())
+        foreach (var day in (login ? [] : await store.GetDays(from, to)).Select(d => d.ReportDate).Distinct().Order())
         {
             var report = await store.Get(day);
             if (lookups.Office)
@@ -136,7 +139,7 @@ public static class Exchange
 
         var here = new Tables(store);
         var tables = new Dictionary<string, List<ExchangeRow>>();
-        foreach (var register in Registers.All.Where(r => r.Open))
+        foreach (var register in Registers.All.Where(r => r.Open && !login))
         {
             var rows = new List<ExchangeRow>();
             foreach (var row in (await here.Get(register.Name)).ById.Values)
@@ -147,7 +150,7 @@ public static class Exchange
         foreach (var table in Registers.Shared)
             choices[table] = (await store.GetChoices(table)).FindAll(c => table != Registers.Contractors || Belongs(c.Label, contractor));
 
-        var body = JsonSerializer.SerializeToUtf8Bytes(new ExchangeFile(contractor, from, to, DateTime.UtcNow, lookups with { Office = false, Rights = null, Contractors = [contractor] }, reports) { Tables = tables, Choices = choices, Columns = ColumnNames }, Rules.Json);
+        var body = JsonSerializer.SerializeToUtf8Bytes(new ExchangeFile(contractor, from, to, DateTime.UtcNow, lookups with { Office = false, Rights = null, Contractors = [contractor] }, reports) { Tables = tables, Choices = choices, Columns = ColumnNames, Login = login }, Rules.Json);
         return [.. Encoding.ASCII.GetBytes($"{Mark} {Version} {Hash(body)}\n"), .. body];
     }
 
@@ -188,6 +191,7 @@ public static class Exchange
 
     public static async Task<List<ImportDay>> Compare(IReportStore store, ExchangeFile file)
     {
+        if (store is LocalStore { Account: { } account } && account.Contractor != file.Contractor) throw new StoreException($"این فایل مال «{file.Contractor}» است، ولی این رایانه مال «{account.Contractor}» است.");
         if (TakesLookups(store, file)) ((LocalStore)store).SetLookups(file.Lookups, file.Choices);
         var here = await store.GetLookups();
         if (!Own(store) && !here.Office && !here.Contractors.Contains(file.Contractor)) throw new StoreException($"این فایل مال «{file.Contractor}» است و با نام کاربری شما وارد نمی‌شود.");

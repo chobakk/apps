@@ -18,8 +18,6 @@ class MainForm : Form
     List<DaySummary> _days = [];
     DateOnly _lastDay;
     string _search = "";
-    /// <summary>The number on screen is this program's proposal, not yet saved by anybody.</summary>
-    bool _proposed;
     bool _still, _dirty, _busy, _refused, _opened;
     int _tab, _preload;
     History<DailyReport> _history = new(new());
@@ -131,9 +129,6 @@ class MainForm : Form
         form.ShowDialog(this);
     }
 
-    /// <summary>A contractor signed in to the web service.</summary>
-    bool Online => !_lookups.Office && _store is not LocalStore;
-
     // ---- data ----
 
     async Task Open(DateOnly date)
@@ -148,30 +143,28 @@ class MainForm : Form
         {
             if (_lookups.JobTitles.Count == 0) await LoadLookups();
             if (_days.Count == 0) await LoadDays();
-            var (report, proposed) = await Read(date);
-            Opened(report, proposed);
+            Opened(await Read(date));
         });
         // After a failed load the list must point at the report that is still on screen.
         _list.Select(_report.ReportDate);
         _ = Preload();
     }
 
-    /// <summary>The report of a day, and whether its number is only proposed.</summary>
-    async Task<(DailyReport Report, bool Proposed)> Read(DateOnly date)
+    /// <summary>The report of a day. One without a number gets a proposed one.</summary>
+    async Task<DailyReport> Read(DateOnly date)
     {
         var report = await _store.Get(date);
         FillLines(report);
-        var proposed = report.ReportNo == "" && Writes;
         // Only a help: without it the number is typed.
-        if (proposed)
+        if (report.ReportNo == "" && Writes)
             try { report.ReportNo = await _store.GetNumber(date); }
             catch (StoreException) { }
-        return (report, proposed);
+        return report;
     }
 
-    void Opened(DailyReport report, bool proposed)
+    void Opened(DailyReport report)
     {
-        (_report, _proposed, _dirty, _opened, _history) = (report, proposed, false, true, new(Rules.Copy(report)));
+        (_report, _dirty, _opened, _history) = (report, false, true, new(Rules.Copy(report)));
         ShowReport();
     }
 
@@ -187,9 +180,9 @@ class MainForm : Form
                 await LoadDays();
                 if (!IsDisposed) FillDays();
             }
-            var (report, proposed) = await Read(shown.ReportDate);
+            var report = await Read(shown.ReportDate);
             if (Stale() || _opened && Same(report, shown)) return;
-            Opened(report, proposed);
+            Opened(report);
         }
         catch (StoreException e) { if (!Stale()) ShowMessage(e.Message); }
     }
@@ -251,7 +244,7 @@ class MainForm : Form
         {
             var saved = await _store.Save(report);
             FillLines(saved);
-            Opened(saved, false);
+            Opened(saved);
             // Kept local: a failed refresh of the list must not look like a failed save.
             _days.RemoveAll(d => d.ReportDate == report.ReportDate);
             _days.Add(new DaySummary(report.ReportDate, report.ReportNo, report.ManPower.Sum(m => m.Present())));
@@ -431,7 +424,7 @@ class MainForm : Form
         ("وضعیت جوی انتخاب شد", _report.Weather.SiteStatus != "", true),
         ("حداقل یک فعالیت با مقدار", _report.Narratives.Any(n => n.Qty > 0), true),
         ("نیروی انسانی ثبت شد", _report.ManPower.Any(m => m.Present() > 0), true),
-        .. Online ? Array.Empty<(string, bool, bool)>() : [("یادداشت (اختیاری)", _report.Comments is not { Client: "", Contractor: "", Hse: "" }, false)],
+        ("یادداشت (اختیاری)", _report.Comments is not { Client: "", Contractor: "", Hse: "" }, false),
     ];
 
     void UpdateFigures()
@@ -539,7 +532,7 @@ class MainForm : Form
         // On a low window all of them still have to fit above the user's card.
         modules.Resize += (_, _) => { foreach (Control module in modules.Controls) module.Height = Math.Min(S(42), modules.Height / modules.Controls.Count - module.Margin.Vertical); };
 
-        var user = new Card { Dock = DockStyle.Bottom, Height = S(174 + (_store is IAccount ? 34 : 0) + (_store is SqlStore ? 34 : 0)), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
+        var user = new Card { Dock = DockStyle.Bottom, Height = S(174 + (_store is SqlStore ? 68 : 0)), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = NavHigh };
         void Action(string text, Action click)
         {
@@ -549,7 +542,7 @@ class MainForm : Form
         }
         Action(Ui.Dark ? "پوسته روشن" : "پوسته تیره", () => BeginInvoke(() => SwitchTheme(!Ui.Dark)));
         if (_store is SqlStore) Action("مدیریت دسترسی", async () => { if (!_busy) await AccessForm.Open(this); });
-        if (_store is IAccount account) Action("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) SignOut(); });
+        if (_store is SqlStore account) Action("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) SignOut(); });
         Action("خروج و تغییر کاربر", () => { if (!_busy && MayLeave()) SignOut(); });
         Action("درباره برنامه", About);
         user.Controls.Add(actions);
@@ -634,7 +627,7 @@ class MainForm : Form
         var below = new Panel { Dock = DockStyle.Top, Height = S(36) };
         var title = _report.ReportNo == "" ? Daily : $"{Daily} شماره {_report.ReportNo}";
 
-        _save = new ActionButton(Online ? "ارسال گزارش" : "ذخیره گزارش", Look.Primary) { Dock = DockStyle.Left, Visible = Writes };
+        _save = new ActionButton("ذخیره گزارش", Look.Primary) { Dock = DockStyle.Left, Visible = Writes };
         _save.Click += async (_, _) => await Save();
         _state = new Drawing((g, r) =>
         {
@@ -802,8 +795,7 @@ class MainForm : Form
         Degrees("کمینه", weather.TempMin, v => weather.TempMin = v);
         Degrees("بیشینه دما", weather.TempMax, v => weather.TempMax = v);
         card.Controls.AddRange([fields, signs]);
-        // Number and weather belong to the whole day; the first report sets them, later only the office does.
-        card.Enabled = Writes && (!Online || _report.Version == 0 || _proposed);
+        card.Enabled = Writes;
         return card;
     }
 
@@ -819,7 +811,7 @@ class MainForm : Form
             actions.Controls.Add(button);
         }
         // Contractors who are connected write no notes; the offline file still carries theirs to the office.
-        string[] names = ["فعالیت‌ها", "نیروی انسانی", "ماشین‌آلات", .. Online ? Array.Empty<string>() : ["یادداشت‌ها"]];
+        string[] names = ["فعالیت‌ها", "نیروی انسانی", "ماشین‌آلات", "یادداشت‌ها"];
         _tabs = names.Select((name, i) =>
         {
             var tab = new TabButton(name) { Checked = i == _tab };

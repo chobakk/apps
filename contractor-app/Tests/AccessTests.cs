@@ -85,7 +85,7 @@ public class AccessTests : OldDatabase
         await Sql(_new, "INSERT Tbl_Contractor (ConName) VALUES ('Alpha')");
         await using var system = new OldSystem(To(_new));
         await system.SaveUser(_off, Password, "Alpha", new(null, Only((Access.Daily, 1))));
-        // As the web service does it: its own login, with the name of the person who signed in.
+        // The connection of an administrator, with the name of the person.
         SqlStore store = new(To(_new), _off, "Alpha");
         var report = await store.Get(new(2026, 1, 1));
         await Assert.ThrowsAsync<StoreException>(() => store.Save(report));
@@ -151,6 +151,14 @@ public class AccessTests : OldDatabase
             Assert.Contains(await system.GetUsers(), p => p.Id == _user);
         }
         finally { await DropAdmin(); }
+    }
+
+    [Fact]
+    public void Administrator_password_is_checked_without_a_server()
+    {
+        var hash = Hash(AdminPassword);
+        Assert.True(Passwords.IsAdmin(AdminPassword, hash));
+        Assert.False(Passwords.IsAdmin(AdminPassword + "x", hash));
     }
 
     [Fact]

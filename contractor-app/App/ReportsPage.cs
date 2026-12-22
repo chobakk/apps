@@ -312,12 +312,12 @@ class HeadingForm() : AskForm("سربرگ گزارش‌های صورت‌وضع�
 
 class PasswordForm : AskForm
 {
-    readonly IAccount _account;
+    readonly SqlStore _account;
 
-    PasswordForm(IAccount account) : base("تغییر رمز عبور", "تغییر رمز", ("رمز فعلی", "", true), ("رمز تازه", "", true), ("تکرار رمز تازه", "", true)) => _account = account;
+    PasswordForm(SqlStore account) : base("تغییر رمز عبور", "تغییر رمز", ("رمز فعلی", "", true), ("رمز تازه", "", true), ("تکرار رمز تازه", "", true)) => _account = account;
 
     /// <summary>True when the password was changed.</summary>
-    public static bool Ask(IWin32Window owner, IAccount account)
+    public static bool Ask(IWin32Window owner, SqlStore account)
     {
         using var form = new PasswordForm(account);
         if (form.ShowDialog(owner) != DialogResult.OK) return false;

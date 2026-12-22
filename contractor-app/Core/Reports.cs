@@ -117,7 +117,7 @@ public static class Reports
     {
         var ((job, machine), own) = (Names(lookups), Own(lookups));
         // Without a name the office could not tell whose rows these are.
-        if (!lookups.Office && own == "") throw new StoreException("این رایانه هنوز نام پیمانکار را نمی‌داند. یک بار فایل دفتر را با «ورود فایل» وارد کنید؛ نام پیمانکار و فهرست‌ها با آن می‌آید.");
+        if (!lookups.Office && own == "") throw new StoreException("این رایانه هنوز نام پیمانکار را نمی‌داند. از دفتر فایل ورود بگیرید و برنامه را با آن باز کنید؛ نام پیمانکار و فهرست‌ها با آن می‌آید.");
         string Whose(string name) => name.Trim() == "" ? own : name;
         Tab Lines<T>(string title, Func<DailyReport, IEnumerable<T>> lines, (string, int)[] columns, Func<T, object[]> cells) =>
             new(title, [("شماره گزارش", 13), ("تاریخ", 11), .. columns], reports.SelectMany(r => lines(r).Select(l => (object[])[r.ReportNo, Shamsi.Short(r.ReportDate), .. cells(l)])).ToList());

@@ -92,7 +92,6 @@ public record DaySummary(DateOnly ReportDate, string ReportNo, int Present)
     /// <summary>Who typed the activities, as far as the reader may see them. Not in DailyReport: there it would make a line look changed.</summary>
     public string People { get; init; } = "";
 }
-public record Login(string UserId, string Password);
 
 public class StoreException(string message, Exception? inner = null) : Exception(message, inner);
 public class ConflictException() : StoreException("کاربر دیگری همین داده را تغییر داده است. آن را دوباره باز کنید و تغییرات خود را وارد کنید.");
