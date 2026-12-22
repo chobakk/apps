@@ -448,6 +448,8 @@ class MainForm : Form
             module.CheckedChanged += (_, _) => { if (module.Checked) BeginInvoke(() => Switch(name)); };
             modules.Controls.Add(module);
         }
+        // On a low window all of them still have to fit above the user's card.
+        modules.Resize += (_, _) => { foreach (Control module in modules.Controls) module.Height = Math.Min(S(42), modules.Height / modules.Controls.Count - module.Margin.Vertical); };
 
         var user = new Card { Dock = DockStyle.Bottom, Height = S(174 + (_store is IAccount ? 34 : 0) + (_store is SqlStore ? 34 : 0)), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = NavHigh };
