@@ -39,6 +39,9 @@ class LoginForm : Form
             DrawLogo(g, new Rectangle(r.Right - S(80), S(20), S(48), S(48)));
             Ui.Text(g, "سامانه پیمانکاران", Title, new Rectangle(S(32), S(20), r.Width - S(124), S(48)), NavInk, TextFormatFlags.Right);
         }) { Dock = DockStyle.Top, Height = S(88), BackColor = Nav, AccessibleName = "سامانه پیمانکاران" });
+        var update = new UpdateBar(true) { BackColor = Nav, Bounds = new Rectangle(S(32), S(62), S(276), S(22)) };
+        Controls.Add(update);
+        update.BringToFront();
         Place(_modes, 104, 41);
         Place(_fields, 162, 268);
         Place(_error, 432, 48);
