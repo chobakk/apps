@@ -36,6 +36,7 @@ class MainForm : Form
     Control _side = null!, _host = null!;
 
     public bool SignedOut { get; private set; }
+    public Task InSight { get; }
 
     public MainForm(IReportStore store, string source, string user)
     {
@@ -50,7 +51,7 @@ class MainForm : Form
             (StartPosition, Bounds) = (FormStartPosition.Manual, last);
         if (Settings.Current.Maximized) WindowState = FormWindowState.Maximized;
         Render();
-        Shown += async (_, _) => await Start();
+        InSight = ShowWhole(this, Start);
         FormClosing += (_, e) => e.Cancel = !SignedOut && (_busy || !MayLeave());
         FormClosed += (_, _) =>
         {
@@ -72,6 +73,7 @@ class MainForm : Form
         }
         Switch(page);
         ShowSide();
+        await (_page?.Loaded ?? Task.CompletedTask);
     }
 
     IEnumerable<string> Modules => Registers.All.Where(r => _lookups.Office || r.Open).Select(r => r.Module).Distinct().Prepend(Daily).Append(Printouts).Where(m => Access.Level(_lookups.Rights, m) > 0);

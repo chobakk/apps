@@ -116,6 +116,31 @@ static class Ui
         if (on) RedrawWindow(area.Handle, 0, 0, InvalidateEraseAllChildrenNow);
     }
 
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(nint window, int attribute, in int value, int size);
+
+    /// <summary>Keeps a new window out of sight until it is filled and painted, so it appears once and whole. A slow server shows it after three seconds anyway. The task ends when the window is in sight.</summary>
+    public static Task ShowWhole(Form form, Func<Task> fill)
+    {
+        const int Cloak = 13, AllChildrenNow = 0x180;
+        var shown = new TaskCompletionSource();
+        void Hide(int hidden) => DwmSetWindowAttribute(form.Handle, Cloak, hidden, sizeof(int));
+        form.HandleCreated += (_, _) => { if (!shown.Task.IsCompleted) Hide(1); };
+        form.Shown += async (_, _) =>
+        {
+            var work = fill();
+            await Task.WhenAny(work, Task.Delay(3000));
+            if (form.IsHandleCreated)
+            {
+                RedrawWindow(form.Handle, 0, 0, AllChildrenNow);
+                Hide(0);
+            }
+            shown.SetResult();
+            await work;
+        };
+        return shown.Task;
+    }
+
     /// <summary>Waits for the data, but a slow server must not leave the old picture on the screen for long.</summary>
     public static Task Briefly(Task load) => Task.WhenAny(load, Task.Delay(400));
 }

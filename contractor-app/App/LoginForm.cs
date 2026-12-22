@@ -20,11 +20,7 @@ class LoginForm : Form
     int _y;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public IReportStore? Store { get; private set; }
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public string Source { get; private set; } = "";
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public string User { get; private set; } = "";
+    public MainForm? Main { get; private set; }
 
     public LoginForm()
     {
@@ -49,6 +45,7 @@ class LoginForm : Form
         _setup.SetBounds(S(32), S(530), _setup.Width, S(30));
         Controls.AddRange(_sample, _setup);
         AcceptButton = _enter;
+        ShowWhole(this, () => Task.CompletedTask);
 
         foreach (var (i, name) in Modes.Index())
         {
@@ -65,7 +62,7 @@ class LoginForm : Form
             await SqlStore.CheckOffice(await Resolve());
             Say("اتصال برقرار است. می‌توانید وارد شوید.", Good);
         });
-        _sample.Click += (_, _) => Finish(new SampleStore(DateOnly.FromDateTime(DateTime.Today)), "داده نمونه", "کاربر نمونه");
+        _sample.Click += async (_, _) => await Try(() => Finish(new SampleStore(DateOnly.FromDateTime(DateTime.Today)), "داده نمونه", "کاربر نمونه"));
         _setup.Click += (_, _) =>
         {
             if (!HasServer()) return;
@@ -169,7 +166,7 @@ class LoginForm : Form
                 case 0:
                     var api = new ApiClient(_settings.Service ?? throw new StoreException("نشانی سرویس باید با https شروع شود."));
                     await api.Login(_settings.User, _password.Text);
-                    Finish(api, "متصل به سرور", _settings.User);
+                    await Finish(api, "متصل به سرور", _settings.User);
                     break;
                 case 1:
                     if (!HasServer()) return;
@@ -177,10 +174,10 @@ class LoginForm : Form
                     await SqlStore.CheckOffice(connection);
                     var user = _settings.User == "" ? Environment.UserName : _settings.User;
                     await SqlStore.SignedIn(connection, user, "شبکه دفتر");
-                    Finish(new SqlStore(connection, user, null), "شبکه دفتر", user);
+                    await Finish(new SqlStore(connection, user, null), "شبکه دفتر", user);
                     break;
                 default:
-                    Finish(new LocalStore(Settings.LocalData), "بدون اتصال", "این رایانه");
+                    await Finish(new LocalStore(Settings.LocalData), "بدون اتصال", "این رایانه");
                     break;
             }
         });
@@ -199,9 +196,13 @@ class LoginForm : Form
 
     void SetBusy(bool busy) => _modes.Enabled = _fields.Enabled = _enter.Enabled = _test.Enabled = _sample.Enabled = _setup.Enabled = !busy;
 
-    void Finish(IReportStore store, string source, string user)
+    /// <summary>Stays open until the main window is in sight, so the desktop never shows between the two.</summary>
+    async Task Finish(IReportStore store, string source, string user)
     {
-        (Store, Source, User, DialogResult) = (store, source, user, DialogResult.OK);
         _settings.Save();
+        Main = new MainForm(store, source, user);
+        Main.Show();
+        await Main.InSight;
+        DialogResult = DialogResult.OK;
     }
 }
