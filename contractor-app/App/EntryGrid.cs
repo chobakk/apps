@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using ContractorApp.Core;
 using static ContractorApp.App.Ui;
 
@@ -27,6 +29,13 @@ class EntryGrid : DataGridView
 
     public event Action? Edited;
     public event Action<string>? Rejected;
+    /// <summary>Something about a copy or paste the user should read.</summary>
+    public event Action<string>? Notice;
+    /// <summary>Called with the first row of a paste and each row it reaches, so that the owner of the rows can put a new one there.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Action<int, int>? Room { get; set; }
+    /// <summary>How this Windows, and so Excel, writes numbers.</summary>
+    public static NumberFormatInfo Numbers = NumberFormatInfo.InvariantInfo;
 
     public static EntryGrid For<T>(List<T> rows, params Column<T>[] columns)
     {
@@ -72,6 +81,74 @@ class EntryGrid : DataGridView
             if (totals) grid.InvalidateRow(rows.Count);
             grid.Edited?.Invoke();
         };
+        grid.MultiSelect = true;
+        grid.KeyDown += (_, e) =>
+        {
+            if (e.KeyData is not (Keys.Control | Keys.C or Keys.Control | Keys.X or Keys.Control | Keys.V or Keys.Delete) || grid.SelectedCells.Count == 0) return;
+            e.Handled = true;
+            var selected = grid.SelectedCells.Cast<DataGridViewCell>().OrderBy(c => c.RowIndex).ThenBy(c => c.OwningColumn!.DisplayIndex).ToList();
+            try
+            {
+                if (e.KeyData == (Keys.Control | Keys.V)) Paste(selected, Clipboard.GetText());
+                else
+                {
+                    if (e.KeyData != Keys.Delete) Clipboard.SetDataObject(Copy(selected), true);
+                    if (e.KeyData != (Keys.Control | Keys.C)) Put(selected.Select(c => (c.RowIndex, c.ColumnIndex, "")));
+                }
+            }
+            catch (ExternalException) { grid.Notice?.Invoke("برنامه دیگری حافظه کپی ویندوز را گرفته است. دوباره امتحان کنید."); }
+        };
+
+        string Copy(List<DataGridViewCell> cells)
+        {
+            var across = cells.Select(c => c.OwningColumn!).Distinct().OrderBy(c => c.DisplayIndex).ToList();
+            return Excel.Copy(cells.GroupBy(c => c.RowIndex).Select(row => across.Select(column =>
+            {
+                var text = row.FirstOrDefault(c => c.ColumnIndex == column.Index)?.Value as string ?? "";
+                // Excel does not count with Persian digits. A text that can be edited stays as it was typed.
+                return (columns[column.Index].Number || columns[column.Index].Set == null) && Excel.Number(text) is { } n ? n.ToString(Numbers) : text;
+            })));
+        }
+
+        void Paste(List<DataGridViewCell> cells, string text)
+        {
+            if (text == "" || columns.All(c => c.Set == null)) return;
+            var block = Excel.Paste(text);
+            if (block is [[var one]])
+            {
+                Put(cells.Select(c => (c.RowIndex, c.ColumnIndex, one)));
+                return;
+            }
+            if (block.Count > Rules.MaxLines)
+            {
+                grid.Notice?.Invoke(Shamsi.Digits($"در یک بار بیشتر از {Rules.MaxLines} ردیف چسبانده نمی‌شود."));
+                return;
+            }
+            var (first, start) = (cells[0].RowIndex, cells.Min(c => c.OwningColumn!.DisplayIndex));
+            var across = grid.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible && c.DisplayIndex >= start).OrderBy(c => c.DisplayIndex).Select(c => c.Index).ToList();
+            for (var i = 0; i < block.Count; i++) grid.Room?.Invoke(first, first + i);
+            if (!totals) grid.RowCount = rows.Count;
+            Put(block.SelectMany((line, i) => across.Zip(line, (column, value) => (first + i, column, value))), block.Sum(line => Math.Max(0, line.Count - across.Count)) + block.Skip(rows.Count - first).Sum(line => line.Count));
+        }
+
+        // One step for the user, however many cells. Read-only cells are passed over.
+        void Put(IEnumerable<(int Row, int Column, string Text)> cells, int outside = 0)
+        {
+            var (done, refused) = (0, 0);
+            foreach (var (row, column, value) in cells.Where(c => c.Row < rows.Count && columns[c.Column].Set != null))
+            {
+                var text = !columns[column].Number ? value : Excel.Number(value, Numbers) is { } n ? n.ToString(CultureInfo.InvariantCulture) : Shamsi.Latin(value);
+                // Excel files often have Arabic letters where the list has Persian ones.
+                if (choices[column] is { } list) text = list.Find(c => Shamsi.Key(c) == Shamsi.Key(value));
+                if (text != null && columns[column].Set!(rows[row], text)) done++;
+                else refused++;
+            }
+            grid.Invalidate();
+            if (done > 0) grid.Edited?.Invoke();
+            if (refused > 0) grid.Notice?.Invoke(Shamsi.Digits($"{refused} خانه پذیرفته نشد و مقدار قبلی آن‌ها باقی ماند: عدد یا تاریخ نادرست، یا نامی که در فهرست نیست."));
+            else if (outside > 0) grid.Notice?.Invoke(Shamsi.Digits($"{outside} خانه بیرون از جدول بود و چسبانده نشد."));
+        }
+
         grid.CellFormatting += (_, e) =>
         {
             if (columns[e.ColumnIndex].Number && e.RowIndex < rows.Count && e.Value as string == "۰")
@@ -123,6 +200,9 @@ class EntryGrid : DataGridView
         sum.DefaultCellStyle = new DataGridViewCellStyle { BackColor = Head, SelectionBackColor = Head, Font = Bold };
         return grid;
     }
+
+    /// <summary>The rows with a selected cell, last one first, so that they can be removed in this order.</summary>
+    public List<int> Chosen() => SelectedCells.Cast<DataGridViewCell>().Select(c => c.RowIndex).Distinct().OrderDescending().ToList();
 
     protected EntryGrid()
     {

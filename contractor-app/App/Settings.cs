@@ -24,6 +24,12 @@ class Settings
     public string Employer { get; set; } = "";
     public string Company { get; set; } = "";
 
+    /// <summary>The main window as it was closed.</summary>
+    public string Page { get; set; } = "";
+    public bool Maximized { get; set; }
+    /// <summary>Left, top, width and height; empty before the first close.</summary>
+    public int[] Window { get; set; } = [];
+
     /// <summary>The web service address, if it is safe to use. Passwords travel in the login call, so plain HTTP is accepted only for this computer.</summary>
     [JsonIgnore]
     public Uri? Service => Uri.TryCreate(Address, UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri is { Scheme: "http", IsLoopback: true }) ? uri : null;
