@@ -6,6 +6,8 @@ namespace ContractorApp.App;
 /// <summary>The printouts for a period or an invoice: pick one, look at it, print it.</summary>
 class ReportsPage : Panel
 {
+    /// <summary>Invisible mark that keeps the full stop of "Contract no." at its end in a right-to-left table.</summary>
+    const string LeftToRight = "\u200E";
     readonly IReportStore _store;
     readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
     readonly Label _message = new() { Dock = DockStyle.Top, Height = S(36), Visible = false, BackColor = BadPage, ForeColor = Bad, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(12), 0, S(12), 0), AutoEllipsis = true };
@@ -135,10 +137,8 @@ class ReportsPage : Panel
             var sheet = await Task.Run(() => kind.Make(_store, ask));
             if (load != _load) return;
             var all = sheet.Rows.Concat(sheet.Sums).ToList();
-            var grid = EntryGrid.For(all, sheet.Columns.Select((c, i) => new Column<string[]>(c.Title, c.Weight, r => r[i])).ToArray());
-            foreach (var (i, c) in sheet.Columns.Index()) grid.Columns[i].MinimumWidth = Math.Min(TextWidth(c.Title, Body) + S(20), S(200));
+            var grid = EntryGrid.For(all, sheet.Columns.Select((c, i) => new Column<string[]>(c.Title, c.Weight, r => sheet.English ? r[i] + LeftToRight : r[i])).ToArray());
             for (var i = sheet.Rows.Count; i < all.Count; i++) grid.Rows[i].DefaultCellStyle = new DataGridViewCellStyle { BackColor = Head, Font = Bold };
-            if (sheet.English) grid.RightToLeft = RightToLeft.No;
             if (sheet.Rows.Count == 0) Fill(new Label { Text = "برای این انتخاب چیزی ثبت نشده است.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
             else Fill(grid);
             (_sheet, _print.Enabled) = (sheet, true);

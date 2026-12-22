@@ -269,8 +269,6 @@ partial class RegisterPage : Panel
         }, col.Ref != null ? Labels(col.Ref).Values : col.Kind == Kind.Bool ? ["بله", "خیر"] : _register.Open && col.Name == _register.Owner ? _lookups.Contractors : null, col.Ref == null && col.Kind is Kind.Int or Kind.Decimal)).ToArray());
         foreach (var (i, col) in cols.Index())
         {
-            // Below this width the table scrolls sideways instead of squeezing the columns.
-            _grid.Columns[i].MinimumWidth = Math.Max(TextWidth(col.Title, Body) + S(24), S(col.Weight * 9));
             // A contractor owns every row on the screen.
             if (!_lookups.Office && col.Name == _register.Owner && col is { Ref: null } or { Ref: Registers.Contractors }) _grid.Columns[i].Visible = false;
             if (col.Kind == Kind.Text && _grid.Columns[i] is DataGridViewTextBoxColumn column) column.MaxInputLength = col.Size;

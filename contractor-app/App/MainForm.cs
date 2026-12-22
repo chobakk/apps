@@ -41,7 +41,7 @@ class MainForm : Form
         (Icon, RightToLeft, Font, StartPosition) = (AppIcon, RightToLeft.Yes, Body, FormStartPosition.CenterScreen);
         var screen = Screen.PrimaryScreen!.WorkingArea.Size;
         Size = new Size(Math.Min(S(1400), screen.Width), Math.Min(S(880), screen.Height));
-        MinimumSize = new Size(Math.Min(S(1180), screen.Width), Math.Min(S(680), screen.Height));
+        MinimumSize = new Size(Math.Min(S(1300), screen.Width), Math.Min(S(680), screen.Height));
         Render();
         Shown += async (_, _) => await Open(_today);
         FormClosing += (_, e) => e.Cancel = _busy || !MayLeave();
