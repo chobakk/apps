@@ -236,7 +236,7 @@ class ListCell : DataGridViewComboBoxCell
     {
         var size = base.GetPreferredSize(graphics, style, row, limit);
         if (limit.Width <= 0 || row < 0) return size;
-        var text = MeasureTextHeight(graphics, $"{GetValue(row)}", style.Font, Math.Max(1, limit.Width - style.Padding.Horizontal - S(6)), TextFormatFlags.WordBreak);
+        var text = MeasureTextHeight(graphics, $"{GetValue(row)}", style.Font!, Math.Max(1, limit.Width - style.Padding.Horizontal - S(6)), TextFormatFlags.WordBreak);
         return size with { Height = Math.Max(size.Height, text + style.Padding.Vertical + S(3)) };
     }
 }
