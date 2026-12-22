@@ -55,7 +55,7 @@ async Task<bool?> Check(string user, string password)
     // Also keeps out the weaker passwords brought over from the old system; those work in the office only, not from the internet.
     Passwords.Check(user, password);
     if (user.Length is 0 or > 128 || Account(user) == "SA") return null;
-    return await SqlStore.Login(AsUser(user, password), allowAdmin: false);
+    return await SqlStore.Login(AsUser(user, password));
 }
 // Not pooled: a pooled connection would still open after the user was blocked.
 string AsUser(string user, string password) => new SqlConnectionStringBuilder(database) { IntegratedSecurity = false, UserID = user, Password = password, Pooling = false }.ConnectionString;

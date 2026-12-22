@@ -28,17 +28,46 @@ public class SqlStore(string connectionString, string userName, string? contract
         return builder.ConnectionString;
     }
 
-    /// <summary>SQL Server itself checks the password. True for the office, false for a contractor, null when it is wrong or the user belongs to neither role.</summary>
-    public static Task<bool?> Login(string connectionString, bool allowAdmin) => Run<bool?>(async () =>
+    /// <summary>For the web service. SQL Server itself checks the password. True for the office, false for a contractor, null when it is wrong or the user belongs to neither role.</summary>
+    public static Task<bool?> Login(string connectionString) => Run<bool?>(async () =>
     {
         await using var db = new SqlConnection(connectionString);
         try { await db.OpenAsync(); }
         // 18456 wrong password or disabled, 4060 no access to this database, 18486 to 18488 locked, expired or due for a change. All look the same from outside.
         catch (SqlException e) when (e.Number is 18456 or 18470 or 18486 or 18487 or 18488 or 4060) { return null; }
         var role = (int)(await Command(db, null, """
-            SELECT CASE WHEN IS_ROLEMEMBER('app_office') = 1 THEN 2 WHEN IS_ROLEMEMBER('app_contractor') = 1 THEN 1 WHEN IS_ROLEMEMBER('db_owner') = 1 THEN 3 ELSE 0 END
+            SELECT CASE WHEN IS_ROLEMEMBER('app_office') = 1 THEN 2 WHEN IS_ROLEMEMBER('app_contractor') = 1 THEN 1 ELSE 0 END
             """).ExecuteScalarAsync())!;
-        return role == 0 || role == 3 && !allowAdmin ? null : role > 1;
+        return role == 0 ? null : role > 1;
+    });
+
+    /// <summary>For the login window: returns when someone of the office, or an administrator, can work with this database, and otherwise says what is in the way.</summary>
+    public static Task CheckOffice(string connectionString) => Run(async () =>
+    {
+        await using var db = new SqlConnection(connectionString);
+        try { await db.OpenAsync(); }
+        catch (SqlException e) when (e.Number == 4060) { throw new StoreException("سرور جواب داد، ولی این پایگاه داده روی آن نیست یا این کاربر به آن دسترسی ندارد.", e); }
+        // The object names are visible only to users with a right on them, so the roles come first.
+        var problem = await Command(db, null, """
+            SELECT CASE WHEN IS_ROLEMEMBER('app_office') = 1 OR IS_ROLEMEMBER('db_owner') = 1 AND OBJECT_ID('dbo.App_Owner') IS NOT NULL THEN 0
+                WHEN IS_ROLEMEMBER('app_contractor') = 1 THEN 1 WHEN OBJECT_ID('dbo.Tbl_Narrative') IS NOT NULL THEN 2 ELSE 3 END
+            """).ExecuteScalarAsync();
+        return problem switch
+        {
+            0 => true,
+            1 => throw new StoreException("کاربران پیمانکار، در دفتر هم، از زبانه «اینترنت» وارد می‌شوند."),
+            2 => throw new StoreException("این پایگاه داده هنوز آماده این برنامه نیست. مدیر سرور باید یک بار «راه‌اندازی پایگاه داده» را بزند."),
+            _ => throw new StoreException("سرور وصل است، ولی این پایگاه داده برای این برنامه نیست یا این کاربر اجازه ورود به برنامه را ندارد."),
+        };
+    });
+
+    /// <summary>The databases on the server that this login may open.</summary>
+    public static Task<List<string>> Databases(string connectionString) => Run(async () =>
+    {
+        await using var db = new SqlConnection(new SqlConnectionStringBuilder(connectionString) { InitialCatalog = "master" }.ConnectionString);
+        await db.OpenAsync();
+        await using var r = await Command(db, null, "SELECT name FROM sys.databases WHERE database_id > 4 AND HAS_DBACCESS(name) = 1 ORDER BY name").ExecuteReaderAsync();
+        return await List(r, x => x.GetString(0));
     });
 
     /// <summary>The contractor a login works for, "" when none was set. Needs an office connection: contractors' own logins can read no table.</summary>
@@ -189,6 +218,8 @@ public class SqlStore(string connectionString, string userName, string? contract
         if ((int)(await Command(db, tran, "DECLARE @r int; EXEC @r = sp_getapplock @key, 'Exclusive', 'Transaction', 15000; SELECT @r", ("key", "daily report")).ExecuteScalarAsync())! < 0)
             throw new StoreException("پایگاه داده مشغول است. چند لحظه دیگر دوباره ذخیره کنید.");
         var date = report.ReportDate;
+        // The old program knows nothing of that lock. This keeps it from changing the day's lines between the comparison below and the writing.
+        await Exec($"DECLARE @n int; {string.Concat(new[] { "Tbl_Narrative", "Tbl_ManPower", "Tbl_Machinary", "Tbl_WeatherDaily" }.Select(t => $"SELECT @n = COUNT(*) FROM dbo.{t} WITH (UPDLOCK) WHERE ReportDate = @date; "))}", ("date", date));
         var old = await Load(db, tran, date);
         if (old.Version != report.Version) throw new ConflictException();
         if (_contractor != null)

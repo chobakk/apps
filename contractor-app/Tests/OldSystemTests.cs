@@ -129,11 +129,11 @@ public class OldSystemTests : OldDatabase
         Assert.Equal("c", await SqlStore.ContractorOf(To(_new), _user));
         await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT 1", _user, password));
         // A contractor's login proves who it is and can read nothing itself.
-        Assert.False(await SqlStore.Login(To(_new, _user, "new'password"), false));
+        Assert.False(await SqlStore.Login(To(_new, _user, "new'password")));
         var tables = (string)(await Sql(_new, "SELECT STRING_AGG(name, ',') FROM sys.objects WHERE type IN ('U', 'V') AND schema_id = 1"))!;
         foreach (var table in tables.Split(',')) await Assert.ThrowsAsync<SqlException>(() => Sql(_new, $"SELECT * FROM {table}", _user, "new'password"));
         await old.SaveUser(_user, "new'password", null);
-        Assert.True(await SqlStore.Login(To(_new, _user, "new'password"), false));
+        Assert.True(await SqlStore.Login(To(_new, _user, "new'password")));
         Assert.Equal("", await SqlStore.ContractorOf(To(_new), _user));
 
         await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(_taken, "password-1", null));
@@ -156,6 +156,56 @@ public class OldSystemTests : OldDatabase
         await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT * FROM Tbl_Narrative", _user, "password-1"));
         Assert.Equal(1, await Sql(_new, "SELECT COUNT(*) FROM App_UserContractor"));
         await Import();
+    }
+
+    [SqlFact]
+    public async Task Live_old_database_is_shared_without_changing_what_it_has()
+    {
+        // Everything but this app's own objects, with the rows, their versions and who may do what.
+        async Task<object?> State() => await Sql(_old, """
+            SELECT CONCAT((SELECT o.name, o.type, o.modify_date, c.name col, c.system_type_id, c.max_length FROM sys.objects o LEFT JOIN sys.columns c ON c.object_id = o.object_id
+                WHERE o.is_ms_shipped = 0 AND o.name NOT LIKE 'App[_]%' AND ISNULL(OBJECT_NAME(o.parent_object_id), '') NOT LIKE 'App[_]%' ORDER BY o.object_id, c.column_id FOR JSON PATH),
+                (SELECT * FROM Tbl_Narrative ORDER BY ID FOR JSON PATH), (SELECT * FROM Tbl_Users ORDER BY UserID FOR JSON PATH), (SELECT * FROM Tbl_CommentPlanning ORDER BY ID FOR JSON PATH),
+                IS_ROLEMEMBER('db_owner', (SELECT name FROM sys.database_principals WHERE name LIKE 't%' AND type = 'S')))
+            """);
+        Assert.Contains("آماده", (await Assert.ThrowsAsync<StoreException>(() => SqlStore.CheckOffice(To(_old)))).Message);
+        await using var old = new OldSystem(To(_old));
+        await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(_user, "password-1", null));
+        var before = await State();
+        Assert.Contains(_taken, Assert.Single(await old.UseInPlace()));
+        Assert.Equal(before, await State());
+
+        // The same name and password as in the old program, however short; not for someone inactive.
+        await SqlStore.CheckOffice(To(_old, _user, "a'b]1"));
+        await Assert.ThrowsAsync<StoreException>(() => SqlStore.CheckOffice(To(_old, _off, "secret2")));
+        await Assert.ThrowsAsync<StoreException>(() => SqlStore.CheckOffice(To("master", _user, "a'b]1")));
+        Assert.Contains(_old, await SqlStore.Databases(To(_old, _user, "a'b]1")));
+        await Assert.ThrowsAsync<SqlException>(() => Sql(_old, "SELECT * FROM Tbl_Users", _user, "a'b]1"));
+
+        // What one program writes, the other one has.
+        var store = new SqlStore(To(_old, _user, "a'b]1"), _user, null);
+        var day = await store.Get(new(2026, 1, 1));
+        Assert.Equal((4, "one"), (day.Narratives.Count, day.Comments.Client));
+        await Sql(_old, "UPDATE Tbl_Narrative SET Qty = 9 WHERE ID = 1", _taken, "Another-login-1");
+        await Assert.ThrowsAsync<ConflictException>(() => store.Save(day));
+        day = await store.Get(day.ReportDate);
+        day.Narratives[0].Qty = 10;
+        await store.Save(day);
+        Assert.Equal(10m, await Sql(_old, "SELECT Qty FROM Tbl_Narrative WHERE ID = 1", _taken, "Another-login-1"));
+
+        // Again, with somebody new and a changed password in the old program: only the new person is added.
+        await Sql(_old, $"INSERT Tbl_Contractor (ConName) VALUES ('c'); UPDATE Tbl_Users SET Pass = 'other-1' WHERE UserID = '{_user}'; DELETE Tbl_Users WHERE UserID = '{_off}'; DROP USER {_off}; DROP LOGIN {_off}; INSERT Tbl_Users (UserID, UserName, Pass, Active) VALUES ('{_off}', 'n', 'x', 1)");
+        await old.UseInPlace();
+        await SqlStore.CheckOffice(To(_old, _user, "a'b]1"));
+        await SqlStore.CheckOffice(To(_old, _off, "x"));
+        await old.SaveUser(_off, "password-1", "c");
+        Assert.Contains("اینترنت", (await Assert.ThrowsAsync<StoreException>(() => SqlStore.CheckOffice(To(_old, _off, "password-1")))).Message);
+        await Assert.ThrowsAsync<SqlException>(() => Sql(_old, "SELECT * FROM Tbl_Narrative", _off, "password-1"));
+
+        // An older backup must never be merged into the live data.
+        await Assert.ThrowsAsync<StoreException>(async () => await old.Preview(await Backup()));
+        await using var other = new OldSystem(To(_new));
+        await Assert.ThrowsAsync<StoreException>(async () => await other.Preview(await Backup()));
     }
 
     [SqlFact]
