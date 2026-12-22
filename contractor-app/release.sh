@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [[ ${1:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Usage: $0 1.2.0" >&2; exit 1; }
 repository=$(sed -n 's/.*Repository = "\(.*\)";/\1/p' Core/Updates.cs)
-vpk() { dotnet tool exec --yes "vpk@$(sed -n 's/.*"Velopack" Version="\(.*\)".*/\1/p' App/App.csproj)" -- '[win]' "$@"; }
+# Without the channel, download and upload look for files of the system this script runs on.
+vpk() { dotnet tool exec --yes "vpk@$(sed -n 's/.*"Velopack" Version="\(.*\)".*/\1/p' App/App.csproj)" -- '[win]' "$@" --channel win; }
 
 rm -rf out
 # Loose files instead of the single .exe: an update then downloads only what changed.

@@ -55,7 +55,7 @@ The installed app looks for a newer version at every start, downloads it in the 
 RELEASE_TOKEN=... ./release.sh 1.2.0       # also publishes to the release repository
 ```
 
-Runs on Linux or macOS with the .NET 10 SDK and `zstd`. The token needs write access to the contents of the release repository only. That repository holds installers and never source code. People install once with `ContractorApp.Desktop-win-Setup.exe`, without administrator rights; a bare `ContractorApp.exe` does not update itself.
+The GitHub workflow **Release contractor app** runs the tests and then this script; it needs the secret `RELEASE_TOKEN` in this repository, and GitHub shows its Run button only once the file is on `main`. Without the workflow, the script runs on Linux or macOS with the .NET 10 SDK and `zstd`. The token needs write access to the contents of the release repository only. That repository holds installers and never source code. People install once with `ContractorApp.Desktop-win-Setup.exe`, without administrator rights; a bare `ContractorApp.exe` does not update itself.
 
 The files are not signed with a certificate, so Windows SmartScreen warns at the first install.
 
