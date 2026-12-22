@@ -1,0 +1,72 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using ContractorApp.Core;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+public class ApiTests
+{
+    // No report exists this far ahead, so the test starts from an empty day.
+    const string Day = "/api/reports/2090-01-01";
+
+    static HttpClient Anonymous() => new WebApplicationFactory<Program>().CreateClient();
+
+    static async Task<HttpClient> LoggedIn()
+    {
+        var http = Anonymous();
+        var token = await (await http.PostAsJsonAsync("/api/login", new Login("demo", "demo"))).Content.ReadFromJsonAsync<JsonElement>();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.GetProperty("accessToken").GetString());
+        return http;
+    }
+
+    [Theory]
+    [InlineData("/api/lookups")]
+    [InlineData(Day)]
+    [InlineData("/api/reports?from=2026-01-01&to=2026-02-01")]
+    public async Task Everything_but_login_needs_a_token(string url) =>
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Anonymous().GetAsync(url)).StatusCode);
+
+    [Theory]
+    [InlineData("demo", "wrong")]
+    [InlineData("nobody", "demo")]
+    public async Task Wrong_login_is_refused(string user, string password) =>
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Anonymous().PostAsJsonAsync("/api/login", new Login(user, password))).StatusCode);
+
+    [Fact]
+    public async Task Login_attempts_are_limited()
+    {
+        var http = Anonymous();
+        for (var i = 0; i < 10; i++) await http.PostAsJsonAsync("/api/login", new Login("demo", "wrong"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await http.PostAsJsonAsync("/api/login", new Login("demo", "demo"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Saves_lists_and_refuses_an_outdated_copy()
+    {
+        var http = await LoggedIn();
+        var report = (await http.GetFromJsonAsync<DailyReport>(Day, Rules.Json))!;
+        Assert.Equal(0, report.Version);
+
+        report.ReportNo = "DR-9";
+        report.ManPower.Add(new ManPower { JobId = 1, LocalDay = 2, LocalRest = 5 });
+        Assert.Equal(HttpStatusCode.OK, (await http.PutAsJsonAsync(Day, report)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await http.PutAsJsonAsync(Day, report)).StatusCode);
+
+        var saved = (await http.GetFromJsonAsync<DailyReport>(Day, Rules.Json))!;
+        Assert.Equal((1, "DR-9"), (saved.Version, saved.ReportNo));
+        var days = await http.GetFromJsonAsync<List<DaySummary>>("/api/reports?from=2090-01-01&to=2090-01-01", Rules.Json);
+        Assert.Equal(new DaySummary(new(2090, 1, 1), "DR-9", 2), Assert.Single(days!));
+    }
+
+    [Theory]
+    [InlineData("""{"reportDate":"2090-01-01","reportNo":""}""")]
+    [InlineData("""{"reportDate":"2090-01-02","reportNo":"DR-1"}""")]
+    [InlineData("""{"reportDate":"2090-01-01","reportNo":"DR-1","narratives":null}""")]
+    public async Task Bad_reports_are_refused(string json)
+    {
+        var http = await LoggedIn();
+        var content = new StringContent(json, new MediaTypeHeaderValue("application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.PutAsync(Day, content)).StatusCode);
+    }
+}

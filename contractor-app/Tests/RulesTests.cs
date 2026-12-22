@@ -1,0 +1,36 @@
+using ContractorApp.Core;
+
+public class RulesTests
+{
+    static DailyReport Valid() => new() { ReportNo = "DR-1", Narratives = [new() { Activity = "بتن‌ریزی", Qty = 3 }], ManPower = [new() { JobId = 1, LocalDay = 2 }] };
+
+    [Fact]
+    public void Valid_report_passes() => Assert.Empty(Rules.Validate(Valid()));
+
+    public static TheoryData<Action<DailyReport>> Broken => new(
+        r => r.ReportNo = " ",
+        r => r.ReportNo = new string('x', 21),
+        r => (r.Weather.TempMin, r.Weather.TempMax) = (20, 5),
+        r => r.Weather.TempMax = 61,
+        r => r.Narratives[0].Activity = "",
+        r => r.Narratives[0].Qty = -1,
+        r => r.Narratives[0].Tag = new string('x', 51),
+        r => r.ManPower[0].LocalDay = -1,
+        r => r.Comments.Hse = new string('x', 501));
+
+    [Theory, MemberData(nameof(Broken), DisableDiscoveryEnumeration = true)]
+    public void Each_broken_rule_is_reported_once(Action<DailyReport> damage)
+    {
+        var report = Valid();
+        damage(report);
+        Assert.Single(Rules.Validate(report));
+    }
+
+    [Fact]
+    public void Fill_adds_missing_codes_and_keeps_unknown_and_repeated_ones()
+    {
+        List<ManPower> lines = [new() { JobId = 99, LocalDay = 1 }, new() { JobId = 2, LocalDay = 3 }, new() { JobId = 2, LocalDay = 4 }];
+        var filled = Rules.Fill(lines, [1, 2], m => m.JobId, id => new ManPower { JobId = id });
+        Assert.Equal([(1, 0), (2, 3), (2, 4), (99, 1)], filled.Select(m => (m.JobId, m.LocalDay)));
+    }
+}

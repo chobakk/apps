@@ -1,0 +1,140 @@
+using System.Text.Json;
+
+namespace ContractorApp.Core;
+
+// Names follow the columns of the existing database so the SQL store can map one to one.
+public class DailyReport
+{
+    public DateOnly ReportDate { get; set; }
+    public string ReportNo { get; set; } = "";
+    /// <summary>0 = never saved. A save with an old version is refused, so nobody overwrites another user's edit.</summary>
+    public int Version { get; set; }
+    public Weather Weather { get; set; } = new();
+    public List<Narrative> Narratives { get; set; } = [];
+    public List<ManPower> ManPower { get; set; } = [];
+    public List<Machinery> Machinery { get; set; } = [];
+    public Comments Comments { get; set; } = new();
+}
+
+public class Weather
+{
+    public string SiteStatus { get; set; } = "";
+    public string WorkShift { get; set; } = "";
+    public int? TempMin { get; set; }
+    public int? TempMax { get; set; }
+}
+
+public class Narrative
+{
+    public string Unit { get; set; } = "";
+    public string Activity { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Tag { get; set; } = "";
+    public string Eleman { get; set; } = "";
+    public string Axis { get; set; } = "";
+    public string Uom { get; set; } = "";
+    public decimal Qty { get; set; }
+    public string SubContractor { get; set; } = "";
+}
+
+public class ManPower
+{
+    public int JobId { get; set; }
+    public int LocalDay { get; set; }
+    public int LocalNight { get; set; }
+    public int LocalRest { get; set; }
+    public int NonLocalDay { get; set; }
+    public int NonLocalNight { get; set; }
+    public int NonLocalRest { get; set; }
+
+    public int Present() => LocalDay + LocalNight + NonLocalDay + NonLocalNight;
+    public int Resting() => LocalRest + NonLocalRest;
+}
+
+public class Machinery
+{
+    public int MachinId { get; set; }
+    public int DayQty { get; set; }
+    public int NightQty { get; set; }
+    public int IdleQty { get; set; }
+    public int RepairQty { get; set; }
+}
+
+public class Comments
+{
+    public string Client { get; set; } = "";
+    public string Contractor { get; set; } = "";
+    public string Hse { get; set; } = "";
+}
+
+public record JobTitle(int Id, string Name, string Department, bool Direct);
+public record Machine(int Id, string Name, string Department);
+public record Lookups(List<JobTitle> JobTitles, List<Machine> Machines, List<string> Units, List<string> Uoms);
+
+public record DaySummary(DateOnly ReportDate, string ReportNo, int Present);
+public record Login(string UserId, string Password);
+
+public class StoreException(string message, Exception? inner = null) : Exception(message, inner);
+public class ConflictException() : StoreException("این گزارش را کاربر دیگری تغییر داده است. گزارش را دوباره باز کنید و تغییرات خود را وارد کنید.");
+
+public interface IReportStore
+{
+    Task<Lookups> GetLookups();
+    /// <summary>Only days that have a report, both ends included.</summary>
+    Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to);
+    /// <summary>Returns an empty report with version 0 when the day has none.</summary>
+    Task<DailyReport> Get(DateOnly date);
+    /// <summary>Returns the new version.</summary>
+    Task<int> Save(DailyReport report);
+}
+
+public static class Rules
+{
+    /// <summary>One line per lookup entry for the entry grid. Lines whose code is no longer in the lookups are kept, since the database has no foreign keys.</summary>
+    public static List<T> Fill<T>(List<T> lines, IEnumerable<int> ids, Func<T, int> idOf, Func<int, T> create)
+    {
+        var known = ids.ToList();
+        return known.SelectMany(id => lines.Where(l => idOf(l) == id).DefaultIfEmpty(create(id)))
+            .Concat(lines.Where(l => !known.Contains(idOf(l)))).ToList();
+    }
+
+    // A JSON null for a required field is rejected instead of surfacing later as a crash.
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true };
+
+    /// <summary>Limits match the column sizes in the database. Runs in the app and again in the API.</summary>
+    public static List<string> Validate(DailyReport r)
+    {
+        var errors = new List<string>();
+        void Check(bool ok, string error) { if (!ok) errors.Add(error); }
+        void Length(string value, int max, string name) => Check(value.Length <= max, Shamsi.Digits($"{name} نباید بیشتر از {max} نویسه باشد."));
+
+        Check(r.ReportNo.Trim() != "", "شماره گزارش را وارد کنید.");
+        Length(r.ReportNo, 20, "شماره گزارش");
+        Length(r.Weather.SiteStatus, 20, "وضعیت هوا");
+        Length(r.Weather.WorkShift, 20, "شیفت");
+        Check(r.Weather.TempMin is null or (>= -60 and <= 60) && r.Weather.TempMax is null or (>= -60 and <= 60), "دما باید بین ۶۰- و ۶۰ باشد.");
+        Check(!(r.Weather.TempMin > r.Weather.TempMax), "کمینه دما نباید از بیشینه بیشتر باشد.");
+        Length(r.Comments.Client, 500, "یادداشت کارفرما");
+        Length(r.Comments.Contractor, 500, "یادداشت پیمانکار");
+        Length(r.Comments.Hse, 500, "یادداشت ایمنی");
+
+        foreach (var (i, n) in r.Narratives.Index())
+        {
+            var row = Shamsi.Digits($"فعالیت ردیف {i + 1}: ");
+            Check(n.Activity.Trim() != "", row + "عنوان فعالیت خالی است.");
+            Check(n.Qty is >= 0 and < 10_000_000, row + "مقدار نامعتبر است.");
+            Length(n.Description, 500, row + "شرح");
+            foreach (var (value, name) in new[] { (n.Unit, "واحد"), (n.Activity, "عنوان"), (n.Tag, "تگ"), (n.Eleman, "المان"),
+                         (n.Axis, "محور"), (n.Uom, "یکا"), (n.SubContractor, "پیمانکار جزء") })
+                Length(value, 50, row + name);
+        }
+
+        Check(r.ManPower.All(m => new[] { m.LocalDay, m.LocalNight, m.LocalRest, m.NonLocalDay, m.NonLocalNight, m.NonLocalRest }.All(Count)),
+            "تعداد نفرات باید بین ۰ و ۹۹۹۹ باشد.");
+        Check(r.Machinery.All(m => new[] { m.DayQty, m.NightQty, m.IdleQty, m.RepairQty }.All(Count)),
+            "تعداد ماشین‌آلات باید بین ۰ و ۹۹۹۹ باشد.");
+        return errors;
+
+        static bool Count(int n) => n is >= 0 and <= 9999;
+    }
+}
