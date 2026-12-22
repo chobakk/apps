@@ -24,7 +24,7 @@ class LoginForm : Form
 
     public LoginForm()
     {
-        Text = "ورود به سامانه پیمانکاران";
+        Text = $"ورود به سامانه پیمانکاران - نسخه {typeof(LoginForm).Assembly.GetName().Version!.ToString(3)}";
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
         (RightToLeft, StartPosition, FormBorderStyle, MaximizeBox) = (RightToLeft.Yes, FormStartPosition.CenterScreen, FormBorderStyle.FixedDialog, false);
         ClientSize = new Size(S(400), S(512));
@@ -107,10 +107,7 @@ class LoginForm : Form
             switch (_settings.Mode)
             {
                 case 0:
-                    // Passwords travel in the login call, so plain HTTP is accepted only for this computer.
-                    if (!Uri.TryCreate(_settings.Address, UriKind.Absolute, out var address) || !(address.Scheme == "https" || address is { Scheme: "http", IsLoopback: true }))
-                        throw new StoreException("نشانی سرویس باید با https شروع شود.");
-                    var api = new ApiClient(address);
+                    var api = new ApiClient(_settings.Service ?? throw new StoreException("نشانی سرویس باید با https شروع شود."));
                     await api.Login(_settings.User, _password.Text);
                     Finish(api, "متصل به سرور");
                     break;

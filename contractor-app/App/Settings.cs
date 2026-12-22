@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ContractorApp.App;
 
@@ -18,6 +19,10 @@ class Settings
     public string Database { get; set; } = "";
     public string User { get; set; } = "";
     public string Contractor { get; set; } = "";
+
+    /// <summary>The web service address, if it is safe to use. Passwords travel in the login call, so plain HTTP is accepted only for this computer.</summary>
+    [JsonIgnore]
+    public Uri? Service => Uri.TryCreate(Address, UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri is { Scheme: "http", IsLoopback: true }) ? uri : null;
 
     static Settings Load()
     {
