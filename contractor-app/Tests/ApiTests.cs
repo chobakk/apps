@@ -85,6 +85,15 @@ public class ApiTests
     }
 
     [Fact]
+    public async Task Rows_come_sorted_and_unknown_columns_are_refused()
+    {
+        var http = await LoggedIn();
+        var page = (await http.GetFromJsonAsync<RowPage>("/api/tables/Tbl_WareHouseInput?sort=-Qty", Rules.Json))!;
+        Assert.Equal(["24500", "18200", "480", "120"], page.Rows.Select(r => r.Values[2]));
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync("/api/tables/Tbl_WareHouseInput?sort=Password")).StatusCode);
+    }
+
+    [Fact]
     public async Task Register_rows_are_saved_checked_and_guarded()
     {
         var http = await LoggedIn();

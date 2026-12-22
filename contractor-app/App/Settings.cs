@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -12,6 +13,8 @@ class Settings
     /// <summary>Reports of a computer that works without a connection.</summary>
     public static readonly string LocalData = Path.Combine(Folder, "reports.json");
     public static readonly Settings Current = Load();
+    /// <summary>The first password of the administrator, hashed; put in by release.sh and never in the source. Null in a build without it.</summary>
+    public static readonly string? AdminHash = typeof(Settings).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "AdminHash")?.Value;
 
     public bool Dark { get; set; }
     public int Mode { get; set; }
@@ -23,6 +26,14 @@ class Settings
     public string Project { get; set; } = "";
     public string Employer { get; set; } = "";
     public string Company { get; set; } = "";
+    /// <summary>Column widths the user has dragged, by the headers of the table.</summary>
+    public Dictionary<string, float[]> Widths { get; set; } = [];
+
+    /// <summary>The main window as it was closed.</summary>
+    public string Page { get; set; } = "";
+    public bool Maximized { get; set; }
+    /// <summary>Left, top, width and height; empty before the first close.</summary>
+    public int[] Window { get; set; } = [];
 
     /// <summary>The web service address, if it is safe to use. Passwords travel in the login call, so plain HTTP is accepted only for this computer.</summary>
     [JsonIgnore]

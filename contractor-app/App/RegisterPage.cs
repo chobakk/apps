@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using ContractorApp.Core;
 using static ContractorApp.App.Ui;
@@ -7,10 +8,11 @@ using static ContractorApp.App.Ui;
 namespace ContractorApp.App;
 
 /// <summary>The lists of one module: search, edit, page through and print.</summary>
-partial class RegisterPage : Panel
+partial class RegisterPage : Panel, IShortcuts
 {
     /// <summary>Values are what is on screen, Stored is what the database gave; a new row has Id 0.</summary>
     record Line(Row Stored, string[] Values);
+    record State(List<Line> Lines, List<Row> Removed);
 
     readonly IReportStore _store;
     readonly Lookups _lookups;
@@ -22,7 +24,7 @@ partial class RegisterPage : Panel
     readonly TextBox _box = new() { BorderStyle = BorderStyle.None, AccessibleName = "جستجو", MaxLength = 100 };
     readonly System.Windows.Forms.Timer _typing = new() { Interval = 500 };
     readonly ActionButton _add = new("افزودن ردیف"), _remove = new("حذف ردیف"), _print = new("چاپ"), _undo = new("لغو تغییرات"), _save = new("ذخیره", Look.Primary);
-    readonly ActionButton _newer = new("جدیدتر", Look.Quiet), _older = new("قدیمی‌تر", Look.Quiet);
+    readonly ActionButton _newer = new("جدیدتر", Look.Quiet), _older = new("قدیمی‌تر", Look.Quiet), _excel = new("خروجی اکسل", Look.Quiet);
 
     Register _register;
     EntryGrid _grid = null!;
@@ -30,9 +32,19 @@ partial class RegisterPage : Panel
     readonly List<Row> _removed = [];
     /// <summary>Labels by id for each table the register points at; null until loaded for this register.</summary>
     Dictionary<string, Dictionary<string, string>>? _labels;
-    string _search = "";
+    string _search = "", _sort = "";
+    History<State> _history = new(new([], []));
     int _skip, _total, _load;
     bool _dirty, _loading, _saving, _refused;
+
+    /// <summary>The first load of the rows.</summary>
+    public Task Loaded { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Changed since it was read, even if only by an empty new row.</summary>
+    public bool Touched => _history.CanUndo;
+
+    /// <summary>A list nobody edits, or a user who may only look at it.</summary>
+    bool Locked => _register.ReadOnly || Access.Level(_lookups.Rights, _register.Module) < 2;
 
     public RegisterPage(IReportStore store, string module, Lookups lookups)
     {
@@ -59,7 +71,7 @@ partial class RegisterPage : Panel
     protected override async void OnCreateControl()
     {
         base.OnCreateControl();
-        if (_load == 0) await LoadRows();
+        if (_load == 0) await (Loaded = LoadRows());
     }
 
     /// <summary>False while saving, or when the user wants to keep the unsaved changes.</summary>
@@ -72,23 +84,36 @@ partial class RegisterPage : Panel
 
     // ---- data ----
 
-    async Task LoadRows()
+    /// <summary>Reads the rows on screen again without holding the user up. What they did meanwhile wins.</summary>
+    public Task Reread() => _loading || _saving || Touched ? Task.CompletedTask : LoadRows(true);
+
+    async Task LoadRows(bool quiet = false)
     {
         var (load, register) = (++_load, _register);
-        (_dirty, _loading, _progress.Visible, _table.Enabled) = (false, true, true, false);
-        ShowMessage("");
-        UpdateState();
+        bool Stale() => load != _load || quiet && (Touched || _saving || _grid.IsCurrentCellDirty);
+        if (!quiet)
+        {
+            (_dirty, _loading, _progress.Visible, _table.Enabled) = (false, true, true, false);
+            ShowMessage("");
+            UpdateState();
+        }
         try
         {
-            var labels = _labels ?? await GetLabels(register);
-            var page = await _store.GetRows(register.Name, _search, _skip);
-            if (load != _load) return;
+            var labels = quiet ? null : _labels;
+            labels ??= await GetLabels(register);
+            var page = await _store.GetRows(register.Name, _search, _skip, _sort);
+            if (Stale()) return;
+            if (quiet)
+            {
+                if (!_message.Visible && page.Total == _total && Same(page.Rows, _lines.Select(l => l.Stored)) && Same(labels, _labels)) return;
+                ShowMessage("");
+            }
             _labels = labels;
             (_lines, _total) = (page.Rows.Select(r => new Line(r, [.. r.Values])).ToList(), page.Total);
         }
         catch (StoreException e)
         {
-            if (load != _load) return;
+            if (Stale()) return;
             (_lines, _total) = ([], 0);
             ShowMessage(e.Message);
         }
@@ -101,7 +126,10 @@ partial class RegisterPage : Panel
         }
         (_loading, _progress.Visible, _table.Enabled) = (false, false, true);
         _removed.Clear();
+        _history = new(Snap());
+        if (quiet) Redraw(_table, false);
         ShowRows();
+        if (quiet) Redraw(_table, true);
     }
 
     async Task<Dictionary<string, Dictionary<string, string>>> GetLabels(Register register)
@@ -135,7 +163,7 @@ partial class RegisterPage : Panel
         var changes = Changes();
         if (changes.Count == 0)
         {
-            Touch();
+            Check();
             return;
         }
         if (Registers.Validate(_register, changes) is { Count: > 0 } errors)
@@ -183,13 +211,96 @@ partial class RegisterPage : Panel
         // Rows of the old list must never be saved into the new one, so they go before anything is awaited.
         (_register, _labels, _search, _skip, _total, _lines) = (register, null, "", 0, 0, []);
         _removed.Clear();
+        _sort = "";
         _box.Text = "";
         _typing.Stop();
+        Redraw(_table, false);
         ShowRows();
-        await LoadRows();
+        var load = LoadRows();
+        await Briefly(load);
+        if (register == _register) Redraw(_table, true);
+        await load;
     }
 
     void Touch()
+    {
+        _history.Add(Snap());
+        Check();
+    }
+
+    /// <summary>A copy, since the lines on screen are edited in place.</summary>
+    State Snap() => new(Copy(_lines), [.. _removed]);
+    static List<Line> Copy(List<Line> lines) => lines.ConvertAll(l => l with { Values = [.. l.Values] });
+
+    void Undo(bool back)
+    {
+        if (_loading || _saving) return;
+        _grid.CancelEdit();
+        _grid.EndEdit();
+        if (!_history.Move(back, out var state)) return;
+        // The grid shows this very list.
+        _lines.Clear();
+        _lines.AddRange(Copy(state.Lines));
+        _removed.Clear();
+        _removed.AddRange(state.Removed);
+        _grid.RowCount = _lines.Count;
+        _grid.Invalidate();
+        Check();
+    }
+
+    async Task Sort(Col col)
+    {
+        if (_loading || !MayDiscard()) return;
+        // Up, down, then back to newest first.
+        (_sort, _skip) = (_sort == col.Name ? "-" + col.Name : _sort == "-" + col.Name ? "" : col.Name, 0);
+        await LoadRows();
+    }
+
+    async Task Reload()
+    {
+        if (_loading || !MayDiscard()) return;
+        _labels = null;
+        await LoadRows();
+    }
+
+    async Task Export()
+    {
+        _grid.EndEdit();
+        if (_dirty)
+        {
+            ShowMessage("فایل اکسل از داده‌های ذخیره‌شده ساخته می‌شود. اول تغییرات را ذخیره یا لغو کنید.");
+            return;
+        }
+        (_saving, Enabled, _progress.Visible) = (true, false, true);
+        try
+        {
+            var cols = _register.Columns.Index().Where(c => _grid.Columns[c.Index].Visible).ToList();
+            var rows = await _store.GetAllRows(_register.Name, _search, _sort);
+            ExcelFile.Save(this, _register.Title, [.. cols.Select(c => (c.Item.Title, c.Item.Weight))], rows.ConvertAll(r => cols.Select(c => Amount(c.Item, r.Values[c.Index]) is { } number ? number : (object)Show(c.Item, r.Values[c.Index])).ToArray()));
+        }
+        catch (StoreException e) { ShowMessage(e.Message); }
+        finally { (_saving, Enabled, _progress.Visible) = (false, true, false); }
+    }
+
+    public bool Shortcut(Keys keys)
+    {
+        switch (keys)
+        {
+            case Keys.Control | Keys.S: _save.PerformClick(); return true;
+            case Keys.Control | Keys.N: _add.PerformClick(); return true;
+            case Keys.Control | Keys.P: _print.PerformClick(); return true;
+            case Keys.Control | Keys.Z: Undo(true); return true;
+            case Keys.Control | Keys.Y: Undo(false); return true;
+            case Keys.F5: _ = Reload(); return true;
+            case Keys.Control | Keys.F:
+                _box.Focus();
+                _box.SelectAll();
+                return true;
+            default: return false;
+        }
+    }
+
+    void Check()
     {
         _dirty = Changes().Count > 0;
         ShowMessage("");
@@ -199,8 +310,7 @@ partial class RegisterPage : Panel
     void AddRow()
     {
         _grid.EndEdit();
-        var empty = Enumerable.Repeat("", _register.Columns.Length).ToArray();
-        _lines.Insert(0, new Line(new Row { Values = empty }, [.. empty]));
+        _lines.Insert(0, NewLine());
         _grid.RowCount = _lines.Count;
         _grid.Invalidate();
         Touch();
@@ -208,13 +318,19 @@ partial class RegisterPage : Panel
         _grid.Focus();
     }
 
+    Line NewLine() => new(new Row { Values = Enumerable.Repeat("", _register.Columns.Length).ToArray() }, Enumerable.Repeat("", _register.Columns.Length).ToArray());
+
     void RemoveRow()
     {
-        if (_grid.CurrentCell is not { RowIndex: var row }) return;
+        var rows = _grid.Chosen();
+        if (rows.Count == 0) return;
         _grid.CancelEdit();
         _grid.EndEdit();
-        if (_lines[row].Stored is { Id: > 0 } stored) _removed.Add(stored);
-        _lines.RemoveAt(row);
+        foreach (var row in rows)
+        {
+            if (_lines[row].Stored is { Id: > 0 } stored) _removed.Add(stored);
+            _lines.RemoveAt(row);
+        }
         _grid.RowCount = _lines.Count;
         _grid.Invalidate();
         Touch();
@@ -232,12 +348,15 @@ partial class RegisterPage : Panel
 
     Dictionary<string, string> Labels(string table) => _labels?.GetValueOrDefault(table) ?? [];
 
+    /// <summary>Computed totals may be larger than what can be typed.</summary>
+    static decimal? Amount(Col col, string value) => col is { Ref: null, Kind: Kind.Int or Kind.Decimal } && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? number : null;
+
     string Show(Col col, string value) => value == "" ? "" : col.Ref != null ? Labels(col.Ref).GetValueOrDefault(value) ?? Code(value)
+        : Amount(col, value) is { } number ? Shamsi.Digits($"{number:#,0.##}")
         : !Registers.TryParse(col, value, out var parsed) ? value : parsed switch
         {
             DateOnly { Year: > 622 } date => Shamsi.Short(date),
             bool yes => yes ? "بله" : "خیر",
-            int or decimal => Shamsi.Digits($"{parsed:#,0.##}"),
             _ => value,
         };
 
@@ -261,7 +380,7 @@ partial class RegisterPage : Panel
     {
         foreach (var old in _table.Controls.Cast<Control>().ToList()) old.Dispose();
         var cols = _register.Columns;
-        _grid = EntryGrid.For(_lines, cols.Select((col, i) => new Column<Line>(col.Title, col.Weight, l => Show(col, l.Values[i]), _register.ReadOnly ? null : (l, text) =>
+        _grid = EntryGrid.For(_lines, cols.Select((col, i) => new Column<Line>(col.Title, col.Weight, l => Show(col, l.Values[i]), Locked ? null : (l, text) =>
         {
             if (Read(col, text.Trim()) is not { } value || !Registers.TryParse(col, value, out _)) return false;
             if (Show(col, value) != Show(col, l.Values[i])) l.Values[i] = value;
@@ -269,12 +388,15 @@ partial class RegisterPage : Panel
         }, col.Ref != null ? Labels(col.Ref).Values : col.Kind == Kind.Bool ? ["بله", "خیر"] : _register.Open && col.Name == _register.Owner ? _lookups.Contractors : null, col.Ref == null && col.Kind is Kind.Int or Kind.Decimal)).ToArray());
         foreach (var (i, col) in cols.Index())
         {
-            // Below this width the table scrolls sideways instead of squeezing the columns.
-            _grid.Columns[i].MinimumWidth = Math.Max(TextWidth(col.Title, Body) + S(24), S(col.Weight * 9));
             // A contractor owns every row on the screen.
             if (!_lookups.Office && col.Name == _register.Owner && col is { Ref: null } or { Ref: Registers.Contractors }) _grid.Columns[i].Visible = false;
+            if (_sort.TrimStart('-') == col.Name) _grid.SortMark = (i, _sort[0] == '-');
             if (col.Kind == Kind.Text && _grid.Columns[i] is DataGridViewTextBoxColumn column) column.MaxInputLength = col.Size;
         }
+        _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left) await Sort(cols[e.ColumnIndex]); };
+        // Rows pasted onto a new row are all new. Only a paste that starts on a stored row changes stored ones.
+        _grid.Room = (first, row) => { if (row == _lines.Count || _lines[first].Stored.Id == 0 && _lines[row].Stored.Id != 0) _lines.Insert(row, NewLine()); };
+        _grid.Notice += ShowMessage;
         _grid.Edited += Touch;
         _grid.Rejected += text =>
         {
@@ -295,9 +417,10 @@ partial class RegisterPage : Panel
     void UpdateState()
     {
         _state.Text = _dirty ? "ذخیره نشده" : "";
-        foreach (var button in new[] { _add, _remove, _undo, _save }) button.Visible = !_register.ReadOnly;
+        foreach (var button in new[] { _add, _remove, _undo, _save }) button.Visible = !Locked;
         _save.Enabled = _undo.Enabled = _dirty;
         _add.Enabled = _print.Enabled = !_loading;
+        _excel.Enabled = !_loading && _total > 0;
         _remove.Enabled = !_loading && _lines.Count > 0;
         _newer.Enabled = !_loading && _skip > 0;
         _older.Enabled = !_loading && _skip + Registers.PageSize < _total;
@@ -339,6 +462,7 @@ partial class RegisterPage : Panel
         _add.Click += (_, _) => AddRow();
         _remove.Click += (_, _) => RemoveRow();
         _print.Click += (_, _) => PrintRows();
+        _excel.Click += async (_, _) => await Export();
         _undo.Click += async (_, _) => await Turn(0);
         _save.Click += async (_, _) => await Save();
         _box.TextChanged += (_, _) =>
@@ -364,10 +488,11 @@ partial class RegisterPage : Panel
     Control Footer()
     {
         var bar = Ruled(new Panel { Dock = DockStyle.Bottom, Height = S(44), Padding = new Padding(S(12), S(4), S(20), S(4)) }, DockStyle.Top);
-        (_newer.Dock, _older.Dock) = (DockStyle.Left, DockStyle.Left);
+        (_newer.Dock, _older.Dock, _excel.Dock) = (DockStyle.Left, DockStyle.Left, DockStyle.Left);
         _newer.Click += async (_, _) => await Turn(-Registers.PageSize);
         _older.Click += async (_, _) => await Turn(Registers.PageSize);
         bar.Controls.Add(_count);
+        bar.Controls.Add(_excel);
         bar.Controls.Add(_newer);
         bar.Controls.Add(_older);
         return bar;
@@ -421,6 +546,24 @@ class PickForm : Form
             _list.SelectedIndex = Math.Clamp(_list.SelectedIndex + (e.KeyCode == Keys.Down ? 1 : -1), 0, _list.Items.Count - 1);
         };
         _list.DoubleClick += (_, _) => { if (_list.SelectedItem != null) DialogResult = DialogResult.OK; };
+    }
+}
+
+/// <summary>Asks where an Excel file goes, saves it there and opens it.</summary>
+static class ExcelFile
+{
+    public static void Save(IWin32Window owner, string title, (string Title, int Weight)[] columns, List<object[]> rows, bool english = false)
+    {
+        using var save = new SaveFileDialog { Filter = "Excel (*.xlsx)|*.xlsx", DefaultExt = "xlsx", FileName = $"{title} {Shamsi.Latin(Shamsi.Short(DateOnly.FromDateTime(DateTime.Today))).Replace('/', '-')}" };
+        if (save.ShowDialog(owner) != DialogResult.OK) return;
+        try
+        {
+            File.WriteAllBytes(save.FileName, Excel.File(title, columns, rows, english));
+            Process.Start(new ProcessStartInfo(save.FileName) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new StoreException("فایل ذخیره نشد. اگر همین فایل در اکسل باز است آن را ببندید و دوباره تلاش کنید.", e); }
+        // Saved, but this computer has no program for it.
+        catch (Win32Exception) { }
     }
 }
 

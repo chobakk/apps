@@ -55,7 +55,7 @@ async Task<bool?> Check(string user, string password)
     // Also keeps out the weaker passwords brought over from the old system; those work in the office only, not from the internet.
     Passwords.Check(user, password);
     if (user.Length is 0 or > 128 || Account(user) == "SA") return null;
-    return await SqlStore.Login(AsUser(user, password), allowAdmin: false);
+    return await SqlStore.Login(AsUser(user, password));
 }
 // Not pooled: a pooled connection would still open after the user was blocked.
 string AsUser(string user, string password) => new SqlConnectionStringBuilder(database) { IntegratedSecurity = false, UserID = user, Password = password, Pooling = false }.ConnectionString;
@@ -98,6 +98,7 @@ app.MapPost("/api/login", async (Login login, HttpContext http) =>
     }
     var contractor = office ? null : await SqlStore.ContractorOf(database!, user);
     if (contractor == "") return Results.BadRequest(new[] { "نام کاربری شما به هیچ پیمانکاری وصل نیست. از دفتر بخواهید آن را تنظیم کند." });
+    if (database != null) await SqlStore.SignedIn(database, user, "اینترنت");
     var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, user), new("since", $"{since.Ticks}"), contractor == null ? new(ClaimTypes.Role, "office") : new("contractor", contractor)], BearerTokenDefaults.AuthenticationScheme);
     return Results.SignIn(new ClaimsPrincipal(identity));
 }).AllowAnonymous().RequireRateLimiting("login");
@@ -128,7 +129,7 @@ var tables = app.MapGroup("/api/tables/{table}").AddEndpointFilter((call, next) 
     Registers.Find((string)call.HttpContext.Request.RouteValues["table"]!); // refuses any table that is not a register
     return next(call);
 });
-tables.MapGet("", (string table, string? search, int? skip, IReportStore store) => store.GetRows(table, search ?? "", skip ?? 0));
+tables.MapGet("", (string table, string? search, int? skip, string? sort, IReportStore store) => store.GetRows(table, search ?? "", skip ?? 0, sort ?? ""));
 tables.MapGet("/choices", (string table, IReportStore store) => store.GetChoices(table));
 tables.MapPost("", async (string table, List<RowChange> changes, IReportStore store) =>
 {

@@ -4,14 +4,16 @@ using static ContractorApp.App.Ui;
 namespace ContractorApp.App;
 
 /// <summary>The printouts for a period or an invoice: pick one, look at it, print it.</summary>
-class ReportsPage : Panel
+class ReportsPage : Panel, IShortcuts
 {
+    /// <summary>Invisible mark that keeps the full stop of "Contract no." at its end in a right-to-left table.</summary>
+    const string LeftToRight = "\u200E";
     readonly IReportStore _store;
     readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
     readonly Label _message = new() { Dock = DockStyle.Top, Height = S(36), Visible = false, BackColor = BadPage, ForeColor = Bad, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(12), 0, S(12), 0), AutoEllipsis = true };
     readonly Panel _table = new() { Dock = DockStyle.Fill };
     readonly FlowLayoutPanel _options = new() { Dock = DockStyle.Top, Height = S(56), WrapContents = false, Padding = new Padding(S(6), S(8), S(12), 0) };
-    readonly ActionButton _show = new("نمایش", Look.Primary), _print = new("چاپ") { Enabled = false };
+    readonly ActionButton _show = new("نمایش", Look.Primary), _print = new("چاپ") { Enabled = false }, _excel = new("خروجی اکسل") { Enabled = false };
     readonly TextBox _from = Box("از تاریخ", 10), _to = Box("تا تاریخ", 10), _filter = Box("شامل", 50);
     readonly ComboBox _invoice = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, AccessibleName = "صورت‌وضعیت", DisplayMember = "Label" };
     ReportKind _kind;
@@ -42,8 +44,8 @@ class ReportsPage : Panel
         card.Controls.Add(Ruled(_options, DockStyle.Bottom));
         var top = new Panel { Dock = DockStyle.Top, Height = S(62), Padding = new Padding(0, S(8), 0, S(18)) };
         top.Controls.Add(new Label { Text = "گزارش‌ها و چاپ", Font = Title, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft });
-        (_print.Dock, _show.Dock) = (DockStyle.Left, DockStyle.Left);
-        top.Controls.AddRange([_print, new Panel { Dock = DockStyle.Left, Width = S(8) }, _show]);
+        (_print.Dock, _excel.Dock, _show.Dock) = (DockStyle.Left, DockStyle.Left, DockStyle.Left);
+        top.Controls.AddRange([_excel, new Panel { Dock = DockStyle.Left, Width = S(8) }, _print, new Panel { Dock = DockStyle.Left, Width = S(8) }, _show]);
         Controls.AddRange([card, new Panel { Dock = DockStyle.Right, Width = S(14) }, list, _message, top, _progress]);
 
         foreach (var box in new Control[] { _from, _to, _filter, _invoice }) box.TextChanged += (_, _) => Forget();
@@ -54,8 +56,24 @@ class ReportsPage : Panel
             try { PrintFile.Open(Core.Print.Sheet(_sheet!, PrintFile.Font())); }
             catch (StoreException e) { ShowMessage(e.Message); }
         };
+        _excel.Click += (_, _) =>
+        {
+            try { ExcelFile.Save(this, _kind.Title, _sheet!.Columns, _sheet.Rows.Concat(_sheet.Sums).Select(r => r.Select(c => Excel.Number(c) is { } n ? n : (object)c).ToArray()).ToList(), _sheet.English); }
+            catch (StoreException e) { ShowMessage(e.Message); }
+        };
         Disposed += (_, _) => _load++;
         Pick(_kind);
+    }
+
+    public bool Shortcut(Keys keys)
+    {
+        switch (keys)
+        {
+            case Keys.Control | Keys.P: _print.PerformClick(); return true;
+            case Keys.Control | Keys.F: _filter.Focus(); return true;
+            case Keys.F5: _show.PerformClick(); return true;
+            default: return false;
+        }
     }
 
     void Pick(ReportKind kind)
@@ -64,7 +82,7 @@ class ReportsPage : Panel
         _options.Controls.Clear();
         void Add(string caption, int width, Control input)
         {
-            _options.Controls.Add(new Label { Text = caption, ForeColor = Mute, Size = new Size(TextWidth(caption, Body) + S(10), S(36)), Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft });
+            _options.Controls.Add(new Label { Text = caption, ForeColor = Mute, AutoSize = true, MinimumSize = new Size(0, S(36)), Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft });
             _options.Controls.Add(new Field(input) { Size = new Size(S(width), S(36)), Margin = new Padding(0, 0, S(12), 0) });
         }
         if (kind.Invoice)
@@ -90,7 +108,7 @@ class ReportsPage : Panel
     /// <summary>What is on screen must always be what the options say.</summary>
     void Forget()
     {
-        (_sheet, _print.Enabled) = (null, false);
+        (_sheet, _print.Enabled, _excel.Enabled) = (null, false, false);
         _load++;
         Fill(new Label { Text = "گزینه‌ها را انتخاب کنید و «نمایش» را بزنید.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
         ShowMessage("");
@@ -135,13 +153,11 @@ class ReportsPage : Panel
             var sheet = await Task.Run(() => kind.Make(_store, ask));
             if (load != _load) return;
             var all = sheet.Rows.Concat(sheet.Sums).ToList();
-            var grid = EntryGrid.For(all, sheet.Columns.Select((c, i) => new Column<string[]>(c.Title, c.Weight, r => r[i])).ToArray());
-            foreach (var (i, c) in sheet.Columns.Index()) grid.Columns[i].MinimumWidth = Math.Min(TextWidth(c.Title, Body) + S(20), S(200));
+            var grid = EntryGrid.For(all, sheet.Columns.Select((c, i) => new Column<string[]>(c.Title, c.Weight, r => sheet.English ? r[i] + LeftToRight : r[i])).ToArray());
             for (var i = sheet.Rows.Count; i < all.Count; i++) grid.Rows[i].DefaultCellStyle = new DataGridViewCellStyle { BackColor = Head, Font = Bold };
-            if (sheet.English) grid.RightToLeft = RightToLeft.No;
             if (sheet.Rows.Count == 0) Fill(new Label { Text = "برای این انتخاب چیزی ثبت نشده است.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
             else Fill(grid);
-            (_sheet, _print.Enabled) = (sheet, true);
+            (_sheet, _print.Enabled, _excel.Enabled) = (sheet, true, sheet.Rows.Count > 0);
         }
         catch (StoreException e) { if (load == _load) ShowMessage(e.Message); }
         finally { if (!IsDisposed) (_progress.Visible, _show.Enabled) = (false, true); }

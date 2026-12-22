@@ -81,6 +81,8 @@ public record Lookups(List<JobTitle> JobTitles, List<Machine> Machines, List<str
 {
     /// <summary>Office users see everything; contractors only their own rows, and only the registers that hold such rows.</summary>
     public bool Office { get; init; }
+    /// <summary>The parts of the app this user has, see Access. Null means all.</summary>
+    public Dictionary<string, int>? Rights { get; init; }
     /// <summary>Every contractor for the office, only the own name for a contractor.</summary>
     public List<string> Contractors { get; init; } = [];
 }
@@ -101,11 +103,28 @@ public interface IReportStore
     /// <summary>Returns the report as stored, with its new version and row numbers.</summary>
     Task<DailyReport> Save(DailyReport report);
 
-    Task<RowPage> GetRows(string table, string search, int skip);
+    /// <summary>Sort is a column name, with a minus in front for the other direction. Empty means newest first.</summary>
+    Task<RowPage> GetRows(string table, string search, int skip, string sort = "");
     /// <summary>The rows of a table as id and label, for columns that point at it.</summary>
     Task<List<Choice>> GetChoices(string table);
     /// <summary>All changes are stored, or none.</summary>
     Task SaveRows(string table, List<RowChange> changes);
+}
+
+public static class Stores
+{
+    /// <summary>All rows of a register, read page by page.</summary>
+    public static async Task<List<Row>> GetAllRows(this IReportStore store, string table, string search = "", string sort = "")
+    {
+        var rows = new Dictionary<int, Row>();
+        for (var skip = 0; ; skip += Registers.PageSize)
+        {
+            var page = await store.GetRows(table, search, skip, sort);
+            // By id: a row added meanwhile shifts the pages, and nothing may count twice.
+            foreach (var row in page.Rows) rows.TryAdd(row.Id, row);
+            if (page.Rows.Count == 0 || skip + Registers.PageSize >= page.Total) return [.. rows.Values];
+        }
+    }
 }
 
 public static class Rules

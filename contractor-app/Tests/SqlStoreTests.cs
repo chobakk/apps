@@ -95,6 +95,13 @@ public class SqlStoreTests
             Assert.All(page.Rows, r => Assert.Equal(register.Columns.Length, r.Values.Length));
             await _store.GetRows(register.Name, "50%_[x", 0);
             await _store.GetChoices(register.Name);
+            foreach (var c in register.Columns)
+            {
+                var up = await _store.GetAllRows(register.Name, "", c.Name);
+                Assert.Equal(page.Total, up.Count);
+                if (c is { Ref: null, Kind: Kind.Date }) Assert.Equal(up.Select(r => r.Values[Array.IndexOf(register.Columns, c)]).OrderBy(v => v, StringComparer.Ordinal), up.Select(r => r.Values[Array.IndexOf(register.Columns, c)]));
+                await _store.GetRows(register.Name, "", 0, "-" + c.Name);
+            }
             foreach (var c in register.Columns.Where(c => c.Kind == Kind.Text && !c.Side && !register.ReadOnly))
                 Assert.True((int)Sql($"SELECT CAST(COL_LENGTH('dbo.{register.Name}', '{c.Name}') AS int)")! == c.Size * 2, $"{register.Name}.{c.Name}");
         }

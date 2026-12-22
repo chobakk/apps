@@ -137,7 +137,7 @@ public static class Exchange
         foreach (var table in Registers.Shared)
             choices[table] = (await store.GetChoices(table)).FindAll(c => table != Registers.Contractors || Belongs(c.Label, contractor));
 
-        var body = JsonSerializer.SerializeToUtf8Bytes(new ExchangeFile(contractor, from, to, DateTime.UtcNow, lookups with { Office = false, Contractors = [contractor] }, reports) { Tables = tables, Choices = choices, Columns = ColumnNames }, Rules.Json);
+        var body = JsonSerializer.SerializeToUtf8Bytes(new ExchangeFile(contractor, from, to, DateTime.UtcNow, lookups with { Office = false, Rights = null, Contractors = [contractor] }, reports) { Tables = tables, Choices = choices, Columns = ColumnNames }, Rules.Json);
         return [.. Encoding.ASCII.GetBytes($"{Mark} {Version} {Hash(body)}\n"), .. body];
     }
 

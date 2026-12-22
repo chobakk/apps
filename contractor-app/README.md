@@ -26,12 +26,20 @@ Every person has a SQL Server login in the role `app_office` or `app_contractor`
 
 ## Who sees what
 
-The office sees everything. A contractor sees, adds, changes and deletes only their own rows, in the daily report and in the registers marked `Open` in `Registers.cs` (goods received, goods lent, invoices with their lines and take-off, fit-up, welds, welders, documents).
+The office sees everything, unless the access manager says otherwise. A contractor sees, adds, changes and deletes only their own rows, in the daily report and in the registers marked `Open` in `Registers.cs` (goods received, goods lent, invoices with their lines and take-off, fit-up, welds, welders, documents).
 
 - `SqlStore` puts this limit into every query, whatever the caller asks for. Logins in `app_contractor` have no right on any table: they only prove the password to the web service, which looks up their contractor in `App_UserContractor`. So contractors always sign in with اینترنت, also inside the office.
 - Blocking someone, or giving them another password, role or contractor, ends their internet sign-ins at once (`App_AccessChange`). A database from an earlier version gets that table with the next import, saved user or blocked account; the web service refuses to work until then.
 - A row belongs to the contractor named in it (`Owner` in `Registers.cs`). Tables of the old system without such a column get it from `App_Owner`. Rows brought over from the old system without a name stay with the office until someone there fills in the پیمانکار column.
 - On a day shared by several contractors, the first report sets the report number and weather and only the office changes them later. Notes are for the office only.
+
+## Access manager
+
+مدیریت دسترسی, under the user's name for people signed in through شبکه دفتر, asks for the administrator: user `admin` with their password, or an empty name on a computer whose Windows account is a SQL Server administrator. It holds people, teams and a log of sign-ins and changes. A person has every right, the rights of a team, or rights of their own: each part of the app is hidden, only looked at, or open for entering data.
+
+- `SqlStore` reads the rights at every call, so a change counts at once, also through the web service. The office connects to SQL Server itself, so the same rights are also `DENY` on the person's own login, and no ordinary login can write the tables that hold them (`App_Team`, `App_UserAccess`).
+- `admin` is the SQL Server login `app_admin`: owner of this one database and allowed to make logins, but no server administrator. It is made when a SQL Server administrator runs راه‌اندازی پایگاه داده or opens the access manager with their own account. After that its password is changed in the app, with تغییر رمز عبور, and a new release does not set it back.
+- Its first password is built into the app as a hash, `ADMIN_HASH`, which is never in this repository. `./admin-hash.py` asks for the password and prints it. Everyone can download the app and try to guess the password from that hash, so `Passwords.Stretch` makes each guess slow; only a long password is safe.
 
 ## Printouts
 
@@ -59,22 +67,28 @@ Tests against a real server run only when these are set, and only a throwaway se
 - `CONTRACTOR_TEST_SQL`: administrator connection string; makes and drops its own databases and logins. This includes the tests of what contractors can reach.
 - `CONTRACTOR_TEST_DB`: connection string of a database prepared by the import; adds and removes rows dated 2090.
 
-## Bringing in the old system
+## Working on the old system's live database
 
-On the login screen, شبکه دفتر, then راه‌اندازی پایگاه داده, signed in as a SQL Server administrator. Name a new database and pick a full backup of the old one. The first run creates the new database with roles and logins; later runs add, update and delete only what changed in the old system, and keep rows that were edited in the new one. A database this tool did not make is never touched.
+On the login screen, شبکه دفتر, pick the server and the database the old program uses, sign in as a SQL Server administrator, then راه‌اندازی پایگاه داده, پایگاه داده فعلی. This runs once and only adds: the `App_` tables and view, the two roles, and a SQL Server login for each person in `Tbl_Users` with the same name and password. After that both programs work on the same rows. Running it again adds people who are new. Password changes do not carry over between the programs. Take a backup first.
+
+The search for servers finds only those that run the SQL Server Browser service; any other address can be typed.
+
+## Bringing the old system into a separate database
+
+On the login screen, شبکه دفتر, then راه‌اندازی پایگاه داده, انتقال از پشتیبان, signed in as a SQL Server administrator. Name a new database and pick a full backup of the old one. The first run creates the new database with roles and logins; later runs add, update and delete only what changed in the old system, and keep rows that were edited in the new one. A database this tool did not make is never touched.
 
 ## Updates and releases
 
 The installed app looks for a newer version at every start, downloads it in the background and installs it at the next start ([Velopack](https://velopack.io)). It asks the public repository in `Core/Updates.cs` first. If GitHub fails, it asks the web service, which copies the newest version from GitHub every hour. The office server therefore needs to reach GitHub; if it cannot, copy the newest `.nupkg` files and `releases.win.json` from `Releases/` into `C:\ProgramData\ContractorApp\updates` by hand. `Updates__Folder` moves that folder.
 
 ```
-./release.sh 1.2.0                         # builds Releases/, publishes nothing
-RELEASE_TOKEN=... ./release.sh 1.2.0       # also publishes to the release repository
+ADMIN_HASH=... ./release.sh 1.2.0                         # builds Releases/, publishes nothing
+ADMIN_HASH=... RELEASE_TOKEN=... ./release.sh 1.2.0       # also publishes to the release repository
 ```
 
 To publish from any phone or browser, open [**Release contractor app**](https://github.com/chobakk/apps/actions/workflows/release-contractor-app.yml), press **Run workflow** and type the new version. It runs all tests that need no real data, also against a throwaway SQL Server, then this script; if anything fails, nothing is published. Untick **Publish** for a trial run. Installed apps update themselves, so a published version cannot be taken back; fix it with a higher one. If a run fails while uploading, a hidden draft may stay in the release repository: delete it, or use the next number.
 
-Publishing needs the secret `RELEASE_TOKEN` in this repository. Without the workflow, the script runs on Linux or macOS with the .NET 10 SDK and `zstd`. The token needs write access to the contents of the release repository only. That repository holds installers and never source code. People install once with `ContractorApp.Desktop-win-Setup.exe`, without administrator rights; a bare `ContractorApp.exe` does not update itself.
+Publishing needs the secrets `RELEASE_TOKEN` and `ADMIN_HASH` in this repository; a trial run needs `ADMIN_HASH` too. Without the workflow, the script runs on Linux or macOS with the .NET 10 SDK and `zstd`. The token needs write access to the contents of the release repository only. That repository holds installers and never source code. People install once with `ContractorApp.Desktop-win-Setup.exe`, without administrator rights; a bare `ContractorApp.exe` does not update itself.
 
 The files are not signed with a certificate, so Windows SmartScreen warns at the first install.
 
