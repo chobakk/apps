@@ -388,12 +388,14 @@ class EntryGrid : DataGridView
             e.Graphics!.FillRectangle(line, e.CellBounds);
         };
         DataError += (_, e) => e.ThrowException = false;
-        // The rows get their height last, and the bar they need takes some of the width. On a hidden page the bar never shows, and fitting again would never end.
-        VerticalScrollBar.VisibleChanged += (_, _) => { if (IsHandleCreated && Visible) BeginInvoke(Refit); };
+        // The rows get their height last, and the bar they need takes some of the width. Only when it appears: fitting can hide and show it again, and following both would never end.
+        VerticalScrollBar.VisibleChanged += (_, _) => { if (IsHandleCreated && VerticalScrollBar.Visible) BeginInvoke(() => Refit(true)); };
     }
 
     /// <summary>The wanted proportions, and the ones last given to the grid. A difference means that the user has dragged a column.</summary>
     float[] _weights = [], _fitted = [];
+    /// <summary>The width the columns were last fitted to.</summary>
+    int _width;
 
     float[] Weights() => [.. Columns.Cast<DataGridViewColumn>().Select(c => c.FillWeight)];
 
@@ -410,22 +412,23 @@ class EntryGrid : DataGridView
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        _weights = Settings.Current.Widths.GetValueOrDefault(Key) ?? Weights();
-        Refit();
+        (_weights, _width) = (Settings.Current.Widths.GetValueOrDefault(Key) ?? Weights(), 0);
+        Refit(VerticalScrollBar.Visible);
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        Refit();
+        Refit(VerticalScrollBar.Visible);
     }
 
     /// <summary>Shares the width by the wanted proportions, after every column has its least width. The grid's own sharing misses the total by some pixels when many columns are at their least.</summary>
-    void Refit()
+    void Refit(bool bar)
     {
-        if (_weights.Length == 0) return;
+        var width = ClientSize.Width - (bar ? VerticalScrollBar.Width : 0);
+        if (_weights.Length == 0 || width == _width) return;
+        _width = width;
         var shown = Columns.Cast<DataGridViewColumn>().Where(c => c.Visible).ToList();
-        var width = ClientSize.Width - (VerticalScrollBar.Visible ? VerticalScrollBar.Width : 0);
         ScrollBars = shown.Sum(c => c.MinimumWidth) > width ? ScrollBars.Both : ScrollBars.Vertical;
         var free = shown.ToList();
         float Share() => (width - shown.Except(free).Sum(c => c.MinimumWidth)) / free.Sum(c => _weights[c.Index]);
