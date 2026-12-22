@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
 
 namespace ContractorApp.App;
 
@@ -97,6 +98,24 @@ static class Ui
         panel.Resize += (_, _) => panel.Invalidate();
         return panel;
     }
+
+    [DllImport("user32.dll")]
+    static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool RedrawWindow(nint window, nint area, nint region, int flags);
+
+    /// <summary>Off keeps the old picture on the screen while the controls inside are replaced; on paints the new ones in one go.</summary>
+    public static void Redraw(Control area, bool on)
+    {
+        const int SetRedraw = 0x0B, InvalidateEraseAllChildrenNow = 0x185;
+        if (area.IsDisposed || !area.IsHandleCreated) return;
+        SendMessage(area.Handle, SetRedraw, on ? 1 : 0, 0);
+        if (on) RedrawWindow(area.Handle, 0, 0, InvalidateEraseAllChildrenNow);
+    }
+
+    /// <summary>Waits for the data, but a slow server must not leave the old picture on the screen for long.</summary>
+    public static Task Briefly(Task load) => Task.WhenAny(load, Task.Delay(400));
 }
 
 /// <summary>White rounded panel that holds a part of a screen.</summary>
@@ -211,16 +230,14 @@ class TabButton : RadioButton
 /// <summary>One entry of the dark side bar, or of a list of choices on a card.</summary>
 class NavButton : RadioButton
 {
-    bool _hover;
+    // Asked at every paint: the side bar stays, and a missed leave message would keep a flag set.
+    bool Hover => ClientRectangle.Contains(PointToClient(MousePosition));
 
     public NavButton(string text)
     {
         (Appearance, FlatStyle, Text, Margin) = (Appearance.Button, FlatStyle.Flat, text, new Padding(0, 0, 0, Ui.S(4)));
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
     }
-
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; base.OnMouseLeave(e); }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -230,7 +247,7 @@ class NavButton : RadioButton
         if (Checked) Ui.Box(e.Graphics, Size, fill, fill, 20);
         using var mark = new SolidBrush(Ui.Accent);
         if (Checked) e.Graphics.FillRectangle(mark, Width - Ui.S(14), Height / 2 - Ui.S(8), Ui.S(3), Ui.S(16));
-        var ink = dark ? Checked || _hover ? Ui.NavInk : Ui.NavMute : Checked || _hover ? Ui.Ink : Ui.Mute;
+        var ink = dark ? Checked || Hover ? Ui.NavInk : Ui.NavMute : Checked || Hover ? Ui.Ink : Ui.Mute;
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -Ui.S(4), -Ui.S(4)), ink, fill);
         Ui.Text(e.Graphics, Text, Checked ? Ui.Bold : Ui.Body, new Rectangle(Ui.S(8), 0, Width - Ui.S(30), Height), ink, TextFormatFlags.Right);
     }
