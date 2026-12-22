@@ -779,7 +779,12 @@ class MainForm : Form
             _grid.ReadOnly = !Writes;
             _grid.Edited += () => Touch(null);
             _grid.Notice += ShowMessage;
-            if (_tab == 0 && Writes) _grid.Add = () => _report.Narratives.Add(new Narrative());
+            if (Writes) _grid.More = _ =>
+            [
+                .. _tab == 0 ? [new("حذف ردیف", _grid?.Chosen().Count > 0 ? RemoveActivity : null)] : Array.Empty<Act?>(),
+                new("برگرداندن آخرین تغییر", _history.CanUndo ? () => Undo(true) : null, "Ctrl+Z"),
+            ];
+            if (_tab == 0 && Writes) _grid.Add = from => _report.Narratives.Add(from is { } row ? _report.Narratives[row].Copy() : new Narrative());
             _grid.Rejected += text =>
             {
                 ShowMessage(text);

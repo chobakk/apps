@@ -38,6 +38,14 @@ public class Narrative
     public string Uom { get; set; } = "";
     public decimal Qty { get; set; }
     public string SubContractor { get; set; } = "";
+
+    /// <summary>The same work as a new row.</summary>
+    public Narrative Copy()
+    {
+        var copy = (Narrative)MemberwiseClone();
+        copy.Id = 0;
+        return copy;
+    }
 }
 
 public class ManPower

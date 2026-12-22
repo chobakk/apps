@@ -247,11 +247,11 @@ partial class RegisterPage : Panel, IShortcuts
         Check();
     }
 
-    async Task Sort(Col col)
+    /// <summary>By a column name, with a minus for last first, or empty for newest first.</summary>
+    async Task Sort(string sort)
     {
         if (_loading || !MayDiscard()) return;
-        // Up, down, then back to newest first.
-        (_sort, _skip) = (_sort == col.Name ? "-" + col.Name : _sort == "-" + col.Name ? "" : col.Name, 0);
+        (_sort, _skip) = (sort, 0);
         await LoadRows();
     }
 
@@ -381,8 +381,10 @@ partial class RegisterPage : Panel, IShortcuts
             if (_sort.TrimStart('-') == col.Name) _grid.SortMark = (i, _sort[0] == '-');
             if (col.Kind == Kind.Text && _grid.Columns[i] is DataGridViewTextBoxColumn column) column.MaxInputLength = col.Size;
         }
-        _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left) await Sort(cols[e.ColumnIndex]); };
-        if (!Locked) _grid.Add = () => _lines.Add(NewLine());
+        // Up, down, then back to newest first.
+        _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left && cols[e.ColumnIndex].Name is var name) await Sort(_sort == name ? "-" + name : _sort == "-" + name ? "" : name); };
+        _grid.More = cell => Acts(cols[cell.ColumnIndex], $"{cell.Value}");
+        if (!Locked) _grid.Add = from => _lines.Add(from is { } row ? NewLine() with { Values = [.. _lines[row].Values] } : NewLine());
         _grid.Notice += ShowMessage;
         _grid.Edited += Touch;
         _grid.Rejected += text =>
@@ -400,6 +402,18 @@ partial class RegisterPage : Panel, IShortcuts
         _count.Text = _total == 0 ? "ردیفی پیدا نشد" : Shamsi.Digits($"ردیف {_skip + 1:#,0} تا {_skip + _lines.Count:#,0} از {_total:#,0}");
         UpdateState();
     }
+
+    IEnumerable<Act?> Acts(Col col, string value) =>
+    [
+        .. Locked ? Array.Empty<Act?>() : [new("حذف ردیف", _grid.Chosen().Count > 0 ? RemoveRow : null), new("برگرداندن آخرین تغییر", _history.CanUndo ? () => Undo(true) : null, "Ctrl+Z")],
+        null,
+        new("مرتب‌سازی از کم به زیاد", () => _ = Sort(col.Name)),
+        new("مرتب‌سازی از زیاد به کم", () => _ = Sort("-" + col.Name)),
+        // The search looks into texts and names only.
+        new("جستجوی همین مقدار", value != "" && (col.Kind == Kind.Text || col.Ref != null) ? () => { _box.Text = value; _ = Search(); } : null),
+        null,
+        new("خروجی اکسل", _excel.Enabled ? _excel.PerformClick : null),
+    ];
 
     void UpdateState()
     {

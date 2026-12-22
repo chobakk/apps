@@ -154,6 +154,7 @@ class ReportsPage : Panel, IShortcuts
             if (load != _load) return;
             var all = sheet.Rows.Concat(sheet.Sums).ToList();
             var grid = EntryGrid.For(all, sheet.Columns.Select((c, i) => new Column<string[]>(c.Title, c.Weight, r => sheet.English ? r[i] + LeftToRight : r[i])).ToArray());
+            grid.More = _ => [null, new("چاپ", _print.PerformClick, "Ctrl+P"), new("خروجی اکسل", _excel.PerformClick)];
             for (var i = sheet.Rows.Count; i < all.Count; i++) grid.Rows[i].DefaultCellStyle = new DataGridViewCellStyle { BackColor = Head, Font = Bold };
             if (sheet.Rows.Count == 0) Fill(new Label { Text = "برای این انتخاب چیزی ثبت نشده است.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
             else Fill(grid);

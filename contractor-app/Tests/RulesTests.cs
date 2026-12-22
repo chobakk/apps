@@ -38,4 +38,12 @@ public class RulesTests
         var filled = Rules.Fill(lines, [1, 2], m => m.JobId, id => new ManPower { JobId = id });
         Assert.Equal([(1, 0), (2, 3), (2, 4), (99, 1)], filled.Select(m => (m.JobId, m.LocalDay)));
     }
+
+    [Fact]
+    public void A_copied_activity_is_a_new_row()
+    {
+        var first = new Narrative { Id = 7, Activity = "x", Qty = 2 };
+        var copy = first.Copy();
+        Assert.Equal((0, "x", 2m, 7), (copy.Id, copy.Activity, copy.Qty, first.Id));
+    }
 }
