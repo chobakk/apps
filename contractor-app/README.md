@@ -32,6 +32,10 @@ The office sees everything. A contractor sees, adds, changes and deletes only th
 - A row belongs to the contractor named in it (`Owner` in `Registers.cs`). Tables of the old system without such a column get it from `App_Owner`. Rows brought over from the old system without a name stay with the office until someone there fills in the پیمانکار column.
 - On a day shared by several contractors, the first report sets the report number and weather and only the office changes them later. Notes are for the office only.
 
+## Printouts
+
+`Reports.cs` holds the printouts of the old program: activities, machinery and goods for a period, and the eleven invoice sheets. Sheet 07 is filled from goods received, since the old program had no table for it. The project, employer and contractor names on the sheets are typed under سربرگ and stay on that computer.
+
 ## Exchange files
 
 One `.gozaresh` file holds the work of one contractor: daily reports of a period and all rows of the open registers. The office's file also brings the lists to pick from. Each row keeps a key while it travels, so a second import adds nothing. A row that differs is shown with its differences and stays as it is until someone chooses to replace it. Deleted rows are not carried over.
@@ -60,7 +64,5 @@ On the login screen, شبکه دفتر, then راه‌اندازی پایگاه 
 
 ## Not done yet
 
-- Automatic updates.
-- The invoice reports of the old system; every list prints as a table for now.
-- Changing one's own password inside the app; an administrator can set a new one.
+- Automatic updates are in their own pull request.
 - `Weather.SiteStatus` holds the weather and `WorkShift` the shift. The matching table was empty, so this reading needs confirming.
