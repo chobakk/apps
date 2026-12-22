@@ -10,6 +10,8 @@ static class Ui
     static readonly PrivateFontCollection Fonts = new();
     static float _scale = 1;
 
+    public static readonly Icon AppIcon = new(typeof(Ui), "app.ico");
+
     public static bool Dark { get; private set; }
     /// <summary>Chrome is the background, Page a card on it, Nav the dark side bar, which stays dark in both themes.</summary>
     public static Color Chrome, Page, Head, Line, Edge, Ink, Mute, Accent, OnAccent, Strong, Pick, Hover, Bad, BadPage, Good, GoodPage, Warm, WarmPage, Cool, CoolPage, Nav, NavHigh, NavInk, NavMute;

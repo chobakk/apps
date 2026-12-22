@@ -28,7 +28,7 @@ class LoginForm : Form
     {
         Text = $"ورود به سامانه پیمانکاران - نسخه {typeof(LoginForm).Assembly.GetName().Version!.ToString(3)}";
         (BackColor, ForeColor, Font, FormCaptionBackColor, FormCaptionTextColor) = (Page, Ink, Body, Nav, NavInk);
-        (RightToLeft, StartPosition, FormBorderStyle, MaximizeBox) = (RightToLeft.Yes, FormStartPosition.CenterScreen, FormBorderStyle.FixedDialog, false);
+        (Icon, RightToLeft, StartPosition, FormBorderStyle, MaximizeBox) = (AppIcon, RightToLeft.Yes, FormStartPosition.CenterScreen, FormBorderStyle.FixedDialog, false);
         ClientSize = new Size(S(400), S(570));
 
         void Place(Control c, int y, int height) { c.SetBounds(S(32), S(y), S(336), S(height)); Controls.Add(c); }

@@ -7,6 +7,8 @@
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
     <RootNamespace>ContractorApp.App</RootNamespace>
     <AssemblyName>ContractorApp</AssemblyName>
+    <!-- The mark of Ui.DrawLogo, redrawn for each size. -->
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <PublishSingleFile>true</PublishSingleFile>
     <PublishSelfContained>true</PublishSelfContained>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
@@ -18,6 +20,7 @@
     <!-- release.sh runs the vpk tool of the same version. -->
     <PackageReference Include="Velopack" Version="1.2.161" />
     <ProjectReference Include="../Core/Core.csproj" />
+    <EmbeddedResource Include="app.ico" />
     <Content Include="Fonts/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -17,7 +17,7 @@ if [[ -n ${RELEASE_TOKEN:-} ]]; then
   vpk download github --repoUrl "$repository" --token "$RELEASE_TOKEN"
 fi
 # The id must never be "ContractorApp": that folder in LocalAppData holds the user's reports, and uninstalling deletes the id's folder.
-vpk pack --packId ContractorApp.Desktop --packTitle "Contractor App" --packAuthors "Contractor App" --packVersion "$1" --packDir out --mainExe ContractorApp.exe --runtime win-x64 --outputDir Releases
+vpk pack --packId ContractorApp.Desktop --packTitle "Contractor App" --packAuthors "Contractor App" --packVersion "$1" --packDir out --mainExe ContractorApp.exe --icon App/app.ico --runtime win-x64 --outputDir Releases
 if [[ -n ${RELEASE_TOKEN:-} ]]; then
   vpk upload github --repoUrl "$repository" --token "$RELEASE_TOKEN" --publish --releaseName "$1" --tag "v$1" --outputDir Releases
 fi
