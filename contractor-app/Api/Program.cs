@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
+using ContractorApp.Api;
 using ContractorApp.Core;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authorization;
@@ -36,6 +37,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("login", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress,
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
 });
+// Updates__Folder can move it. The default is a place where an IIS application pool may write.
+var updates = builder.Configuration["Updates:Folder"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ContractorApp", "updates");
+builder.Services.AddSingleton(services => new UpdateMirror(new HttpClient { Timeout = TimeSpan.FromMinutes(30) }, updates, services.GetRequiredService<ILogger<UpdateMirror>>()));
+if (!builder.Environment.IsDevelopment()) builder.Services.AddHostedService(services => services.GetRequiredService<UpdateMirror>());
 
 var app = builder.Build();
 // Wrong passwords for one account, from any number of addresses.
@@ -96,6 +101,10 @@ app.MapPost("/api/login", async (Login login, HttpContext http) =>
     var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, user), new("since", $"{since.Ticks}"), contractor == null ? new(ClaimTypes.Role, "office") : new("contractor", contractor)], BearerTokenDefaults.AuthenticationScheme);
     return Results.SignIn(new ClaimsPrincipal(identity));
 }).AllowAnonymous().RequireRateLimiting("login");
+
+// Open to all: the app looks for updates before login, and the same files are public on GitHub.
+app.MapGet(Updates.MirrorPath + "{file}", (string file, UpdateMirror mirror) =>
+    mirror.Find(file) is { } path ? Results.File(path, "application/octet-stream", enableRangeProcessing: true) : Results.NotFound()).AllowAnonymous();
 
 app.MapPost("/api/password", async (PasswordChange change, ClaimsPrincipal user) =>
 {
