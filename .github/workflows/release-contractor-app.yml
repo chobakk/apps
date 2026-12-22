@@ -5,23 +5,47 @@ on:
       version:
         description: New version, higher than the last one, for example 1.0.0
         required: true
+      publish:
+        description: Publish to everyone. Untick for a trial run that only builds and tests.
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency: release-contractor-app
 jobs:
   release:
     runs-on: ubuntu-latest
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Throwaway-${{ github.run_id }}
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Throwaway-${{ github.run_id }} -Q 'SELECT 1' -b"
+          --health-interval 5s --health-retries 30
     defaults:
       run:
         working-directory: contractor-app
     steps:
+      - name: Check that publishing is possible
+        if: inputs.publish
+        working-directory: .
+        run: |
+          [[ $GITHUB_REF == refs/heads/main ]] || { echo "::error::Only the main branch can be published."; exit 1; }
+          [[ -n $RELEASE_TOKEN ]] || { echo "::error::The secret RELEASE_TOKEN is missing in this repository."; exit 1; }
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       - run: dotnet test Tests
+        env:
+          CONTRACTOR_TEST_SQL: Server=localhost;User ID=sa;Password=Throwaway-${{ github.run_id }};TrustServerCertificate=True
       - run: ./release.sh "$VERSION"
         env:
           VERSION: ${{ inputs.version }}
           # Fine-grained token that can write only to the release repository.
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_TOKEN: ${{ inputs.publish && secrets.RELEASE_TOKEN || '' }}
