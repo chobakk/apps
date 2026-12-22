@@ -38,6 +38,14 @@ public class Narrative
     public string Uom { get; set; } = "";
     public decimal Qty { get; set; }
     public string SubContractor { get; set; } = "";
+
+    /// <summary>The same work as a new row.</summary>
+    public Narrative Copy()
+    {
+        var copy = (Narrative)MemberwiseClone();
+        copy.Id = 0;
+        return copy;
+    }
 }
 
 public class ManPower
@@ -87,8 +95,11 @@ public record Lookups(List<JobTitle> JobTitles, List<Machine> Machines, List<str
     public List<string> Contractors { get; init; } = [];
 }
 
-public record DaySummary(DateOnly ReportDate, string ReportNo, int Present);
-public record Login(string UserId, string Password);
+public record DaySummary(DateOnly ReportDate, string ReportNo, int Present)
+{
+    /// <summary>Who typed the activities, as far as the reader may see them. Not in DailyReport: there it would make a line look changed.</summary>
+    public string People { get; init; } = "";
+}
 
 public class StoreException(string message, Exception? inner = null) : Exception(message, inner);
 public class ConflictException() : StoreException("کاربر دیگری همین داده را تغییر داده است. آن را دوباره باز کنید و تغییرات خود را وارد کنید.");
@@ -100,6 +111,8 @@ public interface IReportStore
     Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to);
     /// <summary>Returns an empty report with version 0 when the day has none.</summary>
     Task<DailyReport> Get(DateOnly date);
+    /// <summary>The number the day should get, going by the numbers of the days around it. Empty when there are none yet.</summary>
+    Task<string> GetNumber(DateOnly date);
     /// <summary>Returns the report as stored, with its new version and row numbers.</summary>
     Task<DailyReport> Save(DailyReport report);
 
@@ -129,6 +142,24 @@ public static class Stores
 
 public static class Rules
 {
+    /// <summary>How many of the nearest days decide about a number, so that one wrong number does not count, and a new row of numbers is followed after a few days.</summary>
+    const int Voters = 5;
+
+    /// <summary>
+    /// Every calendar day has its own number, one higher each day: the same text with a number at its end. Counts from the date, so a past day gets the number it missed.
+    /// A day with several numbers has one vote, for the one on most lines.
+    /// </summary>
+    public static string NumberFor(DateOnly date, IEnumerable<(DateOnly Day, string Number, int Lines)> used)
+    {
+        var best = used.Where(u => u.Day != date).GroupBy(u => u.Day).OrderBy(g => Math.Abs(g.Key.DayNumber - date.DayNumber))
+            .Select(g => (Day: g.Key, Number: Shamsi.Latin(g.MaxBy(u => u.Lines).Number)))
+            .Select(u => (u.Day, Text: u.Number.TrimEnd([.. "0123456789"]), u.Number)).Select(u => (u.Day, u.Text, Digits: u.Number[u.Text.Length..]))
+            .Where(u => u.Digits.Length is > 0 and < 10).Take(Voters)
+            .GroupBy(u => (u.Text, Start: int.Parse(u.Digits) - u.Day.DayNumber)).MaxBy(g => g.Count());
+        if (best == null || best.Key.Start + date.DayNumber is not (> 0 and var number)) return "";
+        return best.Key.Text + number.ToString("D" + best.Min(u => u.Digits.Length));
+    }
+
     public const int MaxLines = 2000;
 
     /// <summary>One line per lookup entry for the entry grid. Lines whose code is no longer in the lookups are kept, since the database has no foreign keys.</summary>

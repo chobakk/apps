@@ -5,16 +5,18 @@ namespace ContractorApp.App;
 
 static class ExchangeFiles
 {
-    public const string Filter = "فایل گزارش (*.gozaresh)|*.gozaresh";
+    public const string Filter = "فایل گزارش (*.gozaresh)|*.gozaresh", ExcelFilter = "Excel (*.xlsx)|*.xlsx";
 
     /// <summary>Asks for a file and shows it. True when something was written to the store.</summary>
-    public static bool Import(IWin32Window owner, IReportStore store)
+    public static bool Import(IWin32Window owner, IReportStore store, Lookups lookups, string filter)
     {
-        using var open = new OpenFileDialog { Filter = Filter };
+        using var open = new OpenFileDialog { Filter = filter };
         if (open.ShowDialog(owner) != DialogResult.OK) return false;
         try
         {
-            using var form = new ImportForm(store, Exchange.Open(open.FileName));
+            var file = new FileInfo(open.FileName);
+            if (file.Length > Exchange.MaxBytes) throw Exchange.TooBig();
+            using var form = new ImportForm(store, file.Extension.Equals(".xlsx", StringComparison.OrdinalIgnoreCase) ? Reports.ReadDays(File.ReadAllBytes(file.FullName), file.LastWriteTimeUtc, lookups) : Exchange.Open(file.FullName));
             form.ShowDialog(owner);
             return form.Written;
         }
@@ -40,7 +42,7 @@ class ExportForm : Form
         Text = "خروجی گزارش‌ها";
         (BackColor, ForeColor, Font, FormCaptionBackColor) = (Page, Ink, Body, Page);
         (Icon, RightToLeft, StartPosition, FormBorderStyle, MaximizeBox, MinimizeBox, ShowInTaskbar) = (AppIcon, RightToLeft.Yes, FormStartPosition.CenterParent, FormBorderStyle.FixedDialog, false, false, false);
-        ClientSize = new Size(S(400), S(312));
+        ClientSize = new Size(S(400), S(lookups.Office ? 420 : 312));
 
         void Place(Control c, int x, int y, int width, int height) { c.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(c); }
         var today = DateOnly.FromDateTime(DateTime.Today);
@@ -53,6 +55,7 @@ class ExportForm : Form
         var (fromField, toField) = (new Field(from), new Field(to));
         var message = new Label();
         var make = new ActionButton("ساخت فایل", Look.Primary);
+        var login = new ActionButton("ساخت فایل ورود پیمانکار");
         var close = new ActionButton("بستن");
         var progress = new ProgressBar { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
 
@@ -67,12 +70,20 @@ class ExportForm : Form
         Place(message, 32, 188, 336, 50);
         Place(make, 208, 254, 160, 34);
         Place(close, 32, 254, 160, 34);
+        if (lookups.Office)
+        {
+            Place(new Label { Text = "پیمانکار با فایل ورود، رمز خود را می‌سازد یا رمز فراموش‌شده را عوض می‌کند.", ForeColor = Mute }, 32, 306, 336, 50);
+            Place(login, 32, 364, 336, 34);
+        }
         (AcceptButton, CancelButton) = (make, close);
         FormClosing += (_, e) => e.Cancel = progress.Visible;
 
         void Show(string text, bool error) => (message.Text, message.ForeColor) = (text, error ? Bad : Ink);
 
-        make.Click += async (_, _) =>
+        make.Click += async (_, _) => await Make(false);
+        login.Click += async (_, _) => await Make(true);
+
+        async Task Make(bool forLogin)
         {
             fromField.Invalid = !Shamsi.TryParse(from.Text, out var first);
             toField.Invalid = !Shamsi.TryParse(to.Text, out var last);
@@ -83,32 +94,34 @@ class ExportForm : Form
             }
             Show("", false);
             var used = name.Text.Trim();
-            (make.Enabled, close.Enabled, progress.Visible) = (false, false, true);
+            (make.Enabled, login.Enabled, close.Enabled, progress.Visible) = (false, false, false, true);
             try
             {
                 var (data, days, rows) = await Task.Run(async () =>
                 {
-                    var made = await Exchange.Export(store, used, first, last);
+                    var made = await Exchange.Export(store, used, first, last, forLogin);
                     // Read back, so a file the office cannot open is never handed out.
                     var file = Exchange.Read(made);
                     return (made, file.Reports.Count, file.Tables.Values.Sum(t => t.Count));
                 });
-                using var save = new SaveFileDialog { Filter = ExchangeFiles.Filter, DefaultExt = "gozaresh", FileName = FileName(used, first, last) };
+                using var save = new SaveFileDialog { Filter = ExchangeFiles.Filter, DefaultExt = "gozaresh", FileName = forLogin ? $"فایل ورود {Safe(used)}.gozaresh" : FileName(used, first, last) };
                 if (save.ShowDialog(this) != DialogResult.OK) return;
                 await File.WriteAllBytesAsync(save.FileName, data);
                 Contractor = used;
-                Show(days + rows == 0 ? "فایل ذخیره شد. گزارش یا ردیفی نبود و فایل فقط فهرست‌ها را دارد." : Shamsi.Digits($"فایل با {days} گزارش و {rows} ردیف ذخیره شد."), false);
+                Show(forLogin ? $"فایل ورود «{used}» ذخیره شد. فقط به همین پیمانکار بدهید." : days + rows == 0 ? "فایل ذخیره شد. گزارش یا ردیفی نبود و فایل فقط فهرست‌ها را دارد." : Shamsi.Digits($"فایل با {days} گزارش و {rows} ردیف ذخیره شد."), false);
             }
             catch (StoreException e) { Show(e.Message, true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Show("فایل ذخیره نشد. فضای دیسک و دسترسی به پوشه را بررسی کنید.", true); }
-            finally { (make.Enabled, close.Enabled, progress.Visible) = (true, true, false); }
-        };
+            finally { (make.Enabled, login.Enabled, close.Enabled, progress.Visible) = (true, true, true, false); }
+        }
     }
+
+    static string Safe(string name) => string.Join('-', name.Split(Path.GetInvalidFileNameChars()));
 
     static string FileName(string contractor, DateOnly from, DateOnly to)
     {
         static string Date(DateOnly date) => Shamsi.Latin(Shamsi.Short(date)).Replace('/', '-');
-        return $"{string.Join('-', contractor.Split(Path.GetInvalidFileNameChars()))} {Date(from)} تا {Date(to)}.gozaresh";
+        return $"{Safe(contractor)} {Date(from)} تا {Date(to)}.gozaresh";
     }
 }
 
@@ -145,7 +158,7 @@ class ImportForm : Form
             Dock = DockStyle.Fill, ForeColor = Mute, TextAlign = ContentAlignment.MiddleLeft,
             Text = Shamsi.Digits($"بازه {Shamsi.Short(file.From)} تا {Shamsi.Short(file.To)}، ساخته‌شده در {Shamsi.Short(DateOnly.FromDateTime(created))} ساعت {created:HH:mm}"),
         });
-        top.Controls.Add(new Label { Text = file.Contractor, Font = Heading, Dock = DockStyle.Top, Height = S(32), TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, AutoEllipsis = true });
+        top.Controls.Add(new Label { Text = file.WholeDays ? "گزارش‌های روزانه از اکسل" : file.Excel ? $"گزارش روزانه {file.Contractor}، از اکسل" : file.Contractor, Font = Heading, Dock = DockStyle.Top, Height = S(32), TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, AutoEllipsis = true });
         var bottom = Ruled(new Panel { Dock = DockStyle.Bottom, Height = S(54), Padding = new Padding(S(20), S(10), S(20), S(11)) }, DockStyle.Top);
         bottom.Controls.Add(_summary);
         bottom.Controls.Add(_close);
@@ -202,7 +215,7 @@ class ImportForm : Form
 
         all.Click += (_, _) =>
         {
-            foreach (var day in days.Where(d => d.State == DayState.Different)) day.Action = DayAction.ReplaceOwn;
+            foreach (var day in days.Where(d => d.State == DayState.Different)) day.Action = day.Allowed[1];
             foreach (var row in rows.Where(r => r.State == DayState.Different)) row.Action = DayAction.Replace;
             grids.ForEach(g => g.Invalidate());
             Count();

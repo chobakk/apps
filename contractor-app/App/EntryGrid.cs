@@ -31,9 +31,22 @@ class EntryGrid : DataGridView
     public event Action<string>? Rejected;
     /// <summary>Something about a copy or paste the user should read.</summary>
     public event Action<string>? Notice;
-    /// <summary>Called with the first row of a paste and each row it reaches, so that the owner of the rows can put a new one there.</summary>
+    /// <summary>Puts one new row at the end of the rows, a copy of the row at the given place if there is one. With it the table ends in a row with a plus, and a paste may go past the last row.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public Action<int, int>? Room { get; set; }
+    public Action<int?>? Add
+    {
+        get;
+        set
+        {
+            field = value;
+            Fit();
+        }
+    }
+    System.Collections.ICollection _rows = Array.Empty<object>();
+    /// <summary>What the owner of the rows adds to the right-click menu of a cell. A null is a line.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Func<DataGridViewCell, IEnumerable<Act?>>? More { get; set; }
+    Func<DataGridViewCell, IEnumerable<Act?>>? _acts;
     /// <summary>The column the rows are sorted by, marked with a small arrow. Windows' own arrow would take the room of a letter or two in every narrow header.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public (int Column, bool Down)? SortMark { get; set; }
@@ -42,7 +55,7 @@ class EntryGrid : DataGridView
 
     public static EntryGrid For<T>(List<T> rows, params Column<T>[] columns)
     {
-        var grid = new EntryGrid();
+        var grid = new EntryGrid { _rows = rows };
         // Values already in the data stay selectable even when the lookup no longer lists them.
         var choices = columns.Select(c => c.Choices?.Prepend("").Concat(rows.Select(c.Get)).Distinct().ToList()).ToList();
         foreach (var (i, c) in columns.Index())
@@ -69,6 +82,7 @@ class EntryGrid : DataGridView
         grid.KeyPress += (_, e) => typed = char.IsControl(e.KeyChar) ? "" : $"{e.KeyChar}";
         grid.CellBeginEdit += (_, e) =>
         {
+            if (e.Cancel = grid.IsPlus(e.RowIndex)) return;
             if (choices[e.ColumnIndex] is not { Count: > Listed } list) return;
             (e.Cancel, typed) = (true, "");
             var (cell, header) = (grid[e.ColumnIndex, e.RowIndex], columns[e.ColumnIndex].Header);
@@ -78,7 +92,7 @@ class EntryGrid : DataGridView
 
         var totals = columns.Any(c => c.Total != null);
         grid.CellValueNeeded += (_, e) => e.Value = e.RowIndex < rows.Count ? columns[e.ColumnIndex].Get(rows[e.RowIndex])
-            : columns[e.ColumnIndex].Total is { } total ? Shamsi.Digits($"{rows.Sum(total)}") : e.ColumnIndex == 0 ? "جمع" : "";
+            : columns[e.ColumnIndex].Total is { } total ? Shamsi.Digits($"{rows.Sum(total)}") : totals && e.ColumnIndex == 0 ? "جمع" : "";
         grid.CellValuePushed += (_, e) =>
         {
             var column = columns[e.ColumnIndex];
@@ -96,7 +110,8 @@ class EntryGrid : DataGridView
         {
             if (e.KeyData is not (Keys.Control | Keys.C or Keys.Control | Keys.X or Keys.Control | Keys.V or Keys.Delete) || grid.SelectedCells.Count == 0 || grid.ReadOnly && e.KeyData != (Keys.Control | Keys.C)) return;
             e.Handled = true;
-            var selected = grid.SelectedCells.Cast<DataGridViewCell>().OrderBy(c => c.RowIndex).ThenBy(c => c.OwningColumn!.DisplayIndex).ToList();
+            var selected = grid.SelectedCells.Cast<DataGridViewCell>().Where(c => e.KeyData == (Keys.Control | Keys.V) || !grid.IsPlus(c.RowIndex)).OrderBy(c => c.RowIndex).ThenBy(c => c.OwningColumn!.DisplayIndex).ToList();
+            if (selected.Count == 0) return;
             try
             {
                 if (e.KeyData == (Keys.Control | Keys.V)) Paste(selected, Clipboard.GetText());
@@ -126,6 +141,7 @@ class EntryGrid : DataGridView
             var block = Excel.Paste(text);
             if (block is [[var one]])
             {
+                Reach(cells[0].RowIndex);
                 Put(cells.Select(c => (c.RowIndex, c.ColumnIndex, one)));
                 return;
             }
@@ -136,9 +152,14 @@ class EntryGrid : DataGridView
             }
             var (first, start) = (cells[0].RowIndex, cells.Min(c => c.OwningColumn!.DisplayIndex));
             var across = grid.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible && c.DisplayIndex >= start).OrderBy(c => c.DisplayIndex).Select(c => c.Index).ToList();
-            for (var i = 0; i < block.Count; i++) grid.Room?.Invoke(first, first + i);
-            if (!totals) grid.RowCount = rows.Count;
+            Reach(first + block.Count - 1);
             Put(block.SelectMany((line, i) => across.Zip(line, (column, value) => (first + i, column, value))), block.Sum(line => Math.Max(0, line.Count - across.Count)) + block.Skip(rows.Count - first).Sum(line => line.Count));
+        }
+
+        void Reach(int row)
+        {
+            while (grid.Add != null && rows.Count <= row) grid.Add(null);
+            if (!totals) grid.Fit();
         }
 
         // One step for the user, however many cells. Read-only cells are passed over.
@@ -168,6 +189,7 @@ class EntryGrid : DataGridView
         bool HasSteps(int column, int row) => row >= 0 && row < rows.Count && column >= 0 && !grid.ReadOnly && columns[column] is { Total: not null, Set: not null };
         grid.CellPainting += (_, e) =>
         {
+            if (grid.IsPlus(e.RowIndex)) grid.PaintPlus(e);
             if (e.RowIndex < 0 || e.RowIndex >= rows.Count || e.ColumnIndex < 0) return;
             if (columns[e.ColumnIndex].Tag?.Invoke(rows[e.RowIndex]) is { } warm)
             {
@@ -202,6 +224,20 @@ class EntryGrid : DataGridView
             if (totals) grid.InvalidateRow(rows.Count);
             grid.Edited?.Invoke();
         };
+        grid._acts = cell =>
+        {
+            var (writes, plus) = (!grid.ReadOnly && columns.Any(c => c.Set != null), grid.IsPlus(cell.RowIndex));
+            Action Key(Keys keys) => () => grid.OnKeyDown(new KeyEventArgs(keys));
+            var copy = new Act("کپی", plus ? null : Key(Keys.Control | Keys.C), "Ctrl+C");
+            return !writes ? [copy] :
+            [
+                new("برش", plus ? null : Key(Keys.Control | Keys.X), "Ctrl+X"), copy, new("چسباندن", Key(Keys.Control | Keys.V), "Ctrl+V"),
+                new("پاک کردن خانه‌ها", plus ? null : Key(Keys.Delete), "Delete"),
+                .. grid.Add == null ? Array.Empty<Act?>() : [null, new("ردیف تازه", grid.NewRow, "Ctrl+N"), new("تکرار ردیف", plus ? null : () => grid.AddRow([.. grid.Chosen().Order()]))],
+            ];
+        };
+        grid.CellToolTipTextNeeded += (_, e) => { if (grid.IsPlus(e.RowIndex)) e.ToolTipText = "ردیف تازه"; };
+        grid.CellMouseClick += (_, e) => { if (e.Button == MouseButtons.Left && grid.IsPlus(e.RowIndex)) grid.NewRow(); };
         grid.RowCount = rows.Count + (totals ? 1 : 0);
         if (!totals) return grid;
 
@@ -212,7 +248,124 @@ class EntryGrid : DataGridView
     }
 
     /// <summary>The rows with a selected cell, last one first, so that they can be removed in this order.</summary>
-    public List<int> Chosen() => SelectedCells.Cast<DataGridViewCell>().Select(c => c.RowIndex).Distinct().OrderDescending().ToList();
+    public List<int> Chosen() => SelectedCells.Cast<DataGridViewCell>().Select(c => c.RowIndex).Where(r => r < _rows.Count).Distinct().OrderDescending().ToList();
+
+    /// <summary>After the owner of the rows added or removed some.</summary>
+    public void Fit() => RowCount = _rows.Count + (Add != null ? 1 : 0);
+
+    bool IsPlus(int row) => Add != null && row == _rows.Count;
+
+    /// <summary>Adds a row at the end and starts typing in its first cell.</summary>
+    public void NewRow()
+    {
+        if (AddRow()) _typed = BeginEdit(true);
+    }
+
+    bool AddRow(params int[] copies)
+    {
+        if (Add == null || !EndEdit()) return false;
+        var row = _rows.Count;
+        if (copies.Length == 0) Add(null);
+        foreach (var copy in copies) Add(copy);
+        Fit();
+        Edited?.Invoke();
+        CurrentCell = this[Columns.GetFirstColumn(DataGridViewElementStates.Visible, DataGridViewElementStates.ReadOnly)!.Index, row];
+        return Focus();
+    }
+
+    /// <summary>One field over the whole width, with the plus in its first cell.</summary>
+    void PaintPlus(DataGridViewCellPaintingEventArgs e)
+    {
+        using var back = new SolidBrush(CurrentCellAddress.Y == e.RowIndex ? Pick : Page);
+        e.Graphics!.FillRectangle(back, e.CellBounds with { Height = e.CellBounds.Height - 1 });
+        if (e.ColumnIndex == Columns.GetFirstColumn(DataGridViewElementStates.Visible)!.Index)
+        {
+            var button = new Rectangle(e.CellBounds.X + (e.CellBounds.Width - S(22)) / 2, e.CellBounds.Y + (e.CellBounds.Height - S(22)) / 2, S(22), S(22));
+            Box(e.Graphics, button, Page, Line, 10);
+            Ui.Text(e.Graphics, "+", Body, button, Mute);
+        }
+        e.Handled = true;
+    }
+
+    protected override void OnCurrentCellChanged(EventArgs e)
+    {
+        base.OnCurrentCellChanged(e);
+        // Its cells are painted as one.
+        if (Add != null && RowCount > _rows.Count) InvalidateRow(_rows.Count);
+    }
+
+    /// <summary>The cell was opened by typing over it, not to change its text.</summary>
+    bool _typed;
+
+    /// <summary>A key that starts typing on the plus makes the new row first, and then goes into it.</summary>
+    protected override bool ProcessKeyEventArgs(ref Message m)
+    {
+        const int KeyDown = 0x100;
+        if (m.Msg != KeyDown || CurrentCell?.KeyEntersEditMode(new KeyEventArgs((Keys)m.WParam | ModifierKeys)) != true) return base.ProcessKeyEventArgs(ref m);
+        if (IsPlus(CurrentCellAddress.Y)) AddRow();
+        var done = base.ProcessKeyEventArgs(ref m);
+        _typed = IsCurrentCellInEditMode;
+        return done;
+    }
+
+    protected override void OnCellEndEdit(DataGridViewCellEventArgs e)
+    {
+        _typed = false;
+        base.OnCellEndEdit(e);
+    }
+
+    /// <summary>The keys that work as in Excel instead of the grid's own way. True when nothing is left to do.</summary>
+    bool EntryKey(Keys keys)
+    {
+        switch (keys)
+        {
+            // Enter closes the cell and stays on it; the grid's own Enter leaves the row. An open list takes it first.
+            case Keys.Enter when IsCurrentCellInEditMode && EditingControl is not ComboBox { DroppedDown: true }:
+                EndEdit();
+                return Focus();
+            case Keys.Enter or Keys.F2 when IsPlus(CurrentCellAddress.Y):
+                NewRow();
+                return true;
+            // For Tab the plus is one stop: on to the next control, or back to the row above.
+            case Keys.Tab or (Keys.Shift | Keys.Tab) when IsPlus(CurrentCellAddress.Y):
+                CurrentCell = this[(keys == Keys.Tab ? Columns.GetLastColumn(DataGridViewElementStates.Visible, 0) : Columns.GetFirstColumn(DataGridViewElementStates.Visible))!.Index, _rows.Count];
+                return false;
+            // After F2, a double click or a click into the text the arrows move the text cursor.
+            case Keys.Left or Keys.Right or Keys.Up or Keys.Down when _typed && EditingControl is TextBoxBase { SelectionLength: 0 } box && box.SelectionStart == box.TextLength:
+                return EndEdit() && Focus() && ProcessDataGridViewKey(new KeyEventArgs(keys));
+            default: return false;
+        }
+    }
+
+    /// <summary>Unless Excel's typing mode above took it, an arrow beside the text cursor never leaves the cell. The grid's own rule mistakes the ends of numbers and Latin text in a right-to-left cell.</summary>
+    protected override bool ProcessKeyPreview(ref Message m) =>
+        !(EditingControl is TextBoxBase && (Keys)m.WParam is Keys.Left or Keys.Right) && base.ProcessKeyPreview(ref m);
+
+    protected override void OnEditingControlShowing(DataGridViewEditingControlShowingEventArgs e)
+    {
+        base.OnEditingControlShowing(e);
+        if (e.Control is TextBoxBase) e.Control.ContextMenuStrip = RightClick.Menu;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int ContextMenu = 0x7B;
+        if (m.Msg == ContextMenu && _acts != null) ShowMenu(m.LParam == -1);
+        else base.WndProc(ref m);
+    }
+
+    /// <summary>The menu of the cell under the mouse, or of the current one for the menu key and Shift+F10.</summary>
+    void ShowMenu(bool keyboard)
+    {
+        var at = PointToClient(MousePosition);
+        var hit = HitTest(at.X, at.Y);
+        if (!EndEdit() || (keyboard ? CurrentCell : hit.Type == DataGridViewHitTestType.Cell ? this[hit.ColumnIndex, hit.RowIndex] : null) is not { } cell) return;
+        // A click inside the selection is meant for all of it.
+        if (!cell.Selected) CurrentCell = cell;
+        cell.Selected = true;
+        if (keyboard && GetCellDisplayRectangle(cell.ColumnIndex, cell.RowIndex, true) is var r) at = new Point(r.Right, r.Bottom);
+        RightClick.Show(this, at, _acts!(cell).Concat(More?.Invoke(cell) ?? []));
+    }
 
     protected EntryGrid()
     {
@@ -317,11 +470,11 @@ class EntryGrid : DataGridView
     }
 
     /// <summary>A block of cells pasted while a cell is being typed in is meant for the table, not for that one cell.</summary>
-    protected override bool ProcessCmdKey(ref Message msg, Keys keys)
+    public bool PasteBlock()
     {
-        if (keys != (Keys.Control | Keys.V) || !IsCurrentCellInEditMode || !Block() || !EndEdit()) return base.ProcessCmdKey(ref msg, keys);
+        if (!IsCurrentCellInEditMode || !Block() || !EndEdit()) return false;
         Focus();
-        OnKeyDown(new KeyEventArgs(keys));
+        OnKeyDown(new KeyEventArgs(Keys.Control | Keys.V));
         return true;
 
         static bool Block()
@@ -330,6 +483,8 @@ class EntryGrid : DataGridView
             catch (ExternalException) { return false; }
         }
     }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keys) => EntryKey(keys) || keys == (Keys.Control | Keys.V) && PasteBlock() || base.ProcessCmdKey(ref msg, keys);
 
     protected static DataGridViewCellStyle Style(Color back, Color ink, Color selected) => new()
     {

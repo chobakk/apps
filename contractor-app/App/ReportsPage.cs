@@ -3,7 +3,7 @@ using static ContractorApp.App.Ui;
 
 namespace ContractorApp.App;
 
-/// <summary>The printouts for a period or an invoice: pick one, look at it, print it.</summary>
+/// <summary>The printouts for a period or an invoice: pick one, look at it, print it. Also the search over all daily reports, which is one more such list with a page of its own.</summary>
 class ReportsPage : Panel, IShortcuts
 {
     /// <summary>Invisible mark that keeps the full stop of "Contract no." at its end in a right-to-left table.</summary>
@@ -13,21 +13,34 @@ class ReportsPage : Panel, IShortcuts
     readonly Label _message = new() { Dock = DockStyle.Top, Height = S(36), Visible = false, BackColor = BadPage, ForeColor = Bad, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(12), 0, S(12), 0), AutoEllipsis = true };
     readonly Panel _table = new() { Dock = DockStyle.Fill };
     readonly FlowLayoutPanel _options = new() { Dock = DockStyle.Top, Height = S(56), WrapContents = false, Padding = new Padding(S(6), S(8), S(12), 0) };
-    readonly ActionButton _show = new("نمایش", Look.Primary), _print = new("چاپ") { Enabled = false }, _excel = new("خروجی اکسل") { Enabled = false };
+    readonly ActionButton _show = new("نمایش", Look.Primary), _print = new("چاپ") { Enabled = false }, _excel = new("خروجی اکسل") { Enabled = false }, _pdf = new("خروجی PDF") { Enabled = false };
     readonly TextBox _from = Box("از تاریخ", 10), _to = Box("تا تاریخ", 10), _filter = Box("شامل", 50);
     readonly ComboBox _invoice = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, AccessibleName = "صورت‌وضعیت", DisplayMember = "Label" };
+    readonly Label _note = new() { Dock = DockStyle.Bottom, Height = S(30), Visible = false, ForeColor = Mute, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(12), S(6), S(12), 0) };
+    readonly Lookups _lookups;
+    readonly Action<DateOnly>? _open;
+    EntryGrid? _grid;
     ReportKind _kind;
     Sheet? _sheet;
     int _load;
 
+    /// <summary>The first list of the archive, which comes without asking.</summary>
+    public Task Loaded { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Makes the list on screen again.</summary>
+    public void Reread() => Loaded = Make();
+
     static TextBox Box(string name, int max) => new() { BorderStyle = BorderStyle.None, AccessibleName = name, MaxLength = max };
 
-    public ReportsPage(IReportStore store, Lookups lookups)
+    /// <summary>With open, which shows a day on the page of the daily report, this is the archive of these reports.</summary>
+    public ReportsPage(IReportStore store, Lookups lookups, Action<DateOnly>? open = null, string search = "")
     {
-        var kinds = Reports.All.Where(k => lookups.Office || !k.OfficeOnly).ToArray();
+        var kinds = open != null ? [Reports.Archive] : Reports.All.Where(k => lookups.Office || !k.OfficeOnly).ToArray();
+        (_lookups, _open) = (lookups, open);
         (_store, _kind, Dock, Padding) = (store, kinds[0], DockStyle.Fill, new Padding(S(24), S(14), S(24), S(20)));
         var today = DateOnly.FromDateTime(DateTime.Today);
-        (_from.Text, _to.Text) = (Shamsi.Short(today.AddDays(-29)), Shamsi.Short(today));
+        (_from.Text, _to.Text) = (Shamsi.Short(today.AddDays(open != null ? 1 - Reports.MaxDays : -29)), Shamsi.Short(today));
+        _filter.Text = search;
 
         var list = new Card { Dock = DockStyle.Right, Width = S(212), Padding = new Padding(S(8)) };
         var choices = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
@@ -41,28 +54,73 @@ class ReportsPage : Panel, IShortcuts
 
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(4), S(2), S(12)) };
         card.Controls.Add(_table);
+        card.Controls.Add(_note);
         card.Controls.Add(Ruled(_options, DockStyle.Bottom));
         var top = new Panel { Dock = DockStyle.Top, Height = S(62), Padding = new Padding(0, S(8), 0, S(18)) };
-        top.Controls.Add(new Label { Text = "گزارش‌ها و چاپ", Font = Title, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft });
-        (_print.Dock, _excel.Dock, _show.Dock) = (DockStyle.Left, DockStyle.Left, DockStyle.Left);
-        top.Controls.AddRange([_excel, new Panel { Dock = DockStyle.Left, Width = S(8) }, _print, new Panel { Dock = DockStyle.Left, Width = S(8) }, _show]);
-        Controls.AddRange([card, new Panel { Dock = DockStyle.Right, Width = S(14) }, list, _message, top, _progress]);
+        top.Controls.Add(new Label { Text = open != null ? Access.Archive : Access.Printouts, Font = Title, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft });
+        (_print.Dock, _excel.Dock, _pdf.Dock, _show.Dock) = (DockStyle.Left, DockStyle.Left, DockStyle.Left, DockStyle.Left);
+        top.Controls.AddRange([_excel, new Panel { Dock = DockStyle.Left, Width = S(8) }, _pdf, new Panel { Dock = DockStyle.Left, Width = S(8) }, _print, new Panel { Dock = DockStyle.Left, Width = S(8) }, _show]);
+        Controls.AddRange([card, .. open != null ? Array.Empty<Control>() : [new Panel { Dock = DockStyle.Right, Width = S(14) }, list], _message, top, _progress]);
 
         foreach (var box in new Control[] { _from, _to, _filter, _invoice }) box.TextChanged += (_, _) => Forget();
         _invoice.SelectedIndexChanged += (_, _) => Forget();
+        foreach (var box in new[] { _from, _to, _filter })
+            box.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                _show.PerformClick();
+            };
         _show.Click += async (_, _) => await Make();
         _print.Click += (_, _) =>
         {
-            try { PrintFile.Open(Core.Print.Sheet(_sheet!, PrintFile.Font())); }
+            try { PrintFile.Open(Html()); }
             catch (StoreException e) { ShowMessage(e.Message); }
+        };
+        _pdf.Click += async (_, _) =>
+        {
+            ShowMessage("");
+            // The user may already look at another report when the file is done.
+            (_progress.Visible, _pdf.Enabled, _show.Enabled) = (true, false, false);
+            try { await PdfFile.Save(this, FileName(), Html()); }
+            catch (StoreException e) { if (!IsDisposed) ShowMessage(e.Message); }
+            finally { if (!IsDisposed) (_progress.Visible, _pdf.Enabled, _show.Enabled) = (false, _print.Enabled, true); }
         };
         _excel.Click += (_, _) =>
         {
-            try { ExcelFile.Save(this, _kind.Title, _sheet!.Columns, _sheet.Rows.Concat(_sheet.Sums).Select(r => r.Select(c => Excel.Number(c) is { } n ? n : (object)c).ToArray()).ToList(), _sheet.English); }
+            try { ExcelFile.Save(this, _sheet!.Days == null ? FileName() : $"{FileName()} {Reports.Own(_lookups)}".Trim(), _sheet!.Days == null ? [new(_kind.Title, _sheet.Columns, Excel.Cells(_sheet.Rows.Concat(_sheet.Sums)))]
+                : Reports.DayTabs(ChosenDays(), _lookups, Chosen().Select(i => _sheet.Rows[i])), _sheet.English); }
             catch (StoreException e) { ShowMessage(e.Message); }
         };
         Disposed += (_, _) => _load++;
         Pick(_kind);
+        if (open != null) Loaded = Make();
+    }
+
+    /// <summary>The marked rows of the list of daily reports, or all when none is marked, oldest day first.</summary>
+    List<int> Chosen() => _grid?.Chosen() is { Count: > 0 } rows ? rows : Enumerable.Range(0, _sheet!.Rows.Count).Reverse().ToList();
+
+    List<DailyReport> ChosenDays() => Chosen().ConvertAll(i => _sheet!.Days![i]);
+
+    static string Number(DailyReport r) => $"{r.ReportNo} {Shamsi.Latin(Shamsi.Short(r.ReportDate))}".Trim();
+
+    public static string DayName(DailyReport r) => $"{Access.Daily} {Number(r)}";
+
+    string FileName()
+    {
+        if (_sheet!.Days == null) return ExcelFile.Today(_kind.Title);
+        var days = ChosenDays();
+        return DayName(days[0]) + (days.Count > 1 ? $" تا {Number(days[^1])}" : "");
+    }
+
+    string Html() => _sheet!.Days == null ? Core.Print.Sheet(_sheet, PrintFile.Font()) : Core.Print.Report(ChosenDays(), _lookups, PrintFile.Font());
+
+    void ShowNote()
+    {
+        _note.Visible = _sheet?.Days is { Count: > 0 };
+        if (!_note.Visible) return;
+        var marked = _grid?.Chosen().Count ?? 0;
+        _note.Text = Shamsi.Digits($"{_sheet!.Days!.Count} گزارش پیدا شد. ") + (marked == 0 ? "چاپ و خروجی همه آن‌ها را می‌گیرد؛ برای چند روز خاص، ردیف‌هایشان را انتخاب کنید." : Shamsi.Digits($"چاپ و خروجی فقط {marked} ردیف انتخاب‌شده را می‌گیرد؛ Ctrl+A همه را انتخاب می‌کند."));
     }
 
     public bool Shortcut(Keys keys)
@@ -100,15 +158,34 @@ class ReportsPage : Panel, IShortcuts
         {
             Add("از", 104, _from);
             Add("تا", 104, _to);
-            Add("شامل", 200, _filter);
+            Add(_open != null ? "جستجو" : "شامل", _open != null ? 300 : 200, _filter);
+            if (_open != null && Access.Level(_lookups.Rights, Access.Daily) > 0)
+            {
+                var open = new ActionButton("باز کردن گزارش", Look.Quiet) { Margin = Padding.Empty };
+                open.Click += (_, _) => OpenDay(_grid?.CurrentCellAddress.Y ?? -1);
+                _options.Controls.Add(open);
+            }
+            if (_open != null && Access.Level(_lookups.Rights, Access.Daily) == 2)
+            {
+                var import = new ActionButton("ورود از اکسل", Look.Quiet) { Margin = Padding.Empty };
+                import.Click += (_, _) => { if (ExchangeFiles.Import(this, _store, _lookups, ExchangeFiles.ExcelFilter)) _show.PerformClick(); };
+                _options.Controls.Add(import);
+            }
         }
         Forget();
+    }
+
+    void OpenDay(int row)
+    {
+        if (row >= 0 && _grid?.Chosen().Count > 0) _open!(_sheet!.Days![row].ReportDate);
+        else ShowMessage("روی گزارشی که می‌خواهید باز شود کلیک کنید.");
     }
 
     /// <summary>What is on screen must always be what the options say.</summary>
     void Forget()
     {
-        (_sheet, _print.Enabled, _excel.Enabled) = (null, false, false);
+        (_sheet, _grid, _print.Enabled, _excel.Enabled, _pdf.Enabled) = (null, null, false, false, false);
+        ShowNote();
         _load++;
         Fill(Nothing("گزینه‌ها را انتخاب کنید و «نمایش» را بزنید.", Find));
         ShowMessage("");
@@ -154,10 +231,20 @@ class ReportsPage : Panel, IShortcuts
             if (load != _load) return;
             var all = sheet.Rows.Concat(sheet.Sums).ToList();
             var grid = EntryGrid.For(all, sheet.Columns.Select((c, i) => new Column<string[]>(c.Title, c.Weight, r => sheet.English ? r[i] + LeftToRight : r[i])).ToArray());
+            var opens = sheet.Days != null && Access.Level(_lookups.Rights, Access.Daily) > 0;
+            grid.More = cell => [null, .. opens ? new Act?[] { new("باز کردن گزارش", () => OpenDay(cell.RowIndex)) } : [], new("چاپ", _print.PerformClick, "Ctrl+P"), new("خروجی PDF", _pdf.PerformClick), new("خروجی اکسل", _excel.PerformClick)];
             for (var i = sheet.Rows.Count; i < all.Count; i++) grid.Rows[i].DefaultCellStyle = new DataGridViewCellStyle { BackColor = Head, Font = Bold };
             if (sheet.Rows.Count == 0) Fill(new Label { Text = "برای این انتخاب چیزی ثبت نشده است.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Mute });
             else Fill(grid);
-            (_sheet, _print.Enabled, _excel.Enabled) = (sheet, true, sheet.Rows.Count > 0);
+            var any = sheet.Rows.Count > 0;
+            (_sheet, _grid, _print.Enabled, _excel.Enabled, _pdf.Enabled) = (sheet, any ? grid : null, any || sheet.Days == null, any, any || sheet.Days == null);
+            if (sheet.Days != null && any)
+            {
+                grid.ClearSelection();
+                grid.SelectionChanged += (_, _) => ShowNote();
+                grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && opens) OpenDay(e.RowIndex); };
+            }
+            ShowNote();
         }
         catch (StoreException e) { if (load == _load) ShowMessage(e.Message); }
         finally { if (!IsDisposed) (_progress.Visible, _show.Enabled) = (false, true); }
@@ -227,12 +314,12 @@ class HeadingForm() : AskForm("سربرگ گزارش‌های صورت‌وضع�
 
 class PasswordForm : AskForm
 {
-    readonly IAccount _account;
+    readonly SqlStore _account;
 
-    PasswordForm(IAccount account) : base("تغییر رمز عبور", "تغییر رمز", ("رمز فعلی", "", true), ("رمز تازه", "", true), ("تکرار رمز تازه", "", true)) => _account = account;
+    PasswordForm(SqlStore account) : base("تغییر رمز عبور", "تغییر رمز", ("رمز فعلی", "", true), ("رمز تازه", "", true), ("تکرار رمز تازه", "", true)) => _account = account;
 
     /// <summary>True when the password was changed.</summary>
-    public static bool Ask(IWin32Window owner, IAccount account)
+    public static bool Ask(IWin32Window owner, SqlStore account)
     {
         using var form = new PasswordForm(account);
         if (form.ShowDialog(owner) != DialogResult.OK) return false;

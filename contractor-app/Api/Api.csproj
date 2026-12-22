@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
-  <PropertyGroup>
-    <RootNamespace>ContractorApp.Api</RootNamespace>
-    <AssemblyName>ContractorApp.Api</AssemblyName>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../Core/Core.csproj" />
-  </ItemGroup>
-</Project>

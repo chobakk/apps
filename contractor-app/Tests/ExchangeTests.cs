@@ -37,13 +37,14 @@ public class ExchangeTests : IDisposable
         public Task<Lookups> GetLookups() => Task.FromResult(lists);
         public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to) => inner.GetDays(from, to);
         public Task<DailyReport> Get(DateOnly date) => inner.Get(date);
+        public Task<string> GetNumber(DateOnly date) => inner.GetNumber(date);
         public Task<DailyReport> Save(DailyReport report)
         {
             Saves++;
             return Down == null ? inner.Save(report) : throw Down;
         }
         public Task<RowPage> GetRows(string table, string search, int skip, string sort = "") => throw new NotSupportedException();
-        public Task<List<Choice>> GetChoices(string table) => throw new NotSupportedException();
+        public Task<List<Choice>> GetChoices(string table) => inner.GetChoices(table);
         public Task SaveRows(string table, List<RowChange> changes) => throw new NotSupportedException();
     }
 
@@ -239,6 +240,54 @@ public class ExchangeTests : IDisposable
         File.WriteAllText(LocalFile, content);
         Assert.Contains(LocalFile, Assert.Throws<StoreException>(() => new LocalStore(LocalFile)).Message);
         Assert.Equal(content, File.ReadAllText(LocalFile));
+    }
+
+    [Fact]
+    public async Task Login_file_opens_the_offline_store_once_for_its_contractor()
+    {
+        async Task<ExchangeFile> LoginFile(string name = Me) => Exchange.Read(await Exchange.Export(new Office(Store(Report(1)), Lists), name, First, Last, true));
+        const string password = "Karun-River-7";
+        Assert.Contains(LocalFile, Assert.Throws<StoreException>(() => LocalStore.Open(LocalFile, false)).Message);
+
+        var store = LocalStore.Open(LocalFile, true);
+        var first = await LoginFile();
+        Assert.Empty(first.Reports);
+        // An ordinary file, and one made by a contractor, give no way in.
+        Assert.Throws<StoreException>(() => store.SetLogin(first with { Login = false }, "ali", password));
+        await Assert.ThrowsAsync<StoreException>(() => Exchange.Export(new LocalStore(), Me, First, Last, true));
+        Assert.Throws<StoreException>(() => store.SetLogin(first, "ali", "short"));
+        Assert.False(File.Exists(LocalFile));
+        store.SetLogin(first, "ali", password);
+        await store.Save(Report(1));
+
+        store = LocalStore.Open(LocalFile, false);
+        Assert.Equal((Me, 2, Me), (store.Account!.Contractor, (await store.GetLookups()).JobTitles.Count, Assert.Single((await store.GetLookups()).Contractors)));
+        store.SignIn(" ALI", password);
+        Assert.Throws<StoreException>(() => store.SignIn("ali", password + "x"));
+        Assert.Throws<StoreException>(() => store.SignIn("other", password));
+        Assert.DoesNotContain(password, File.ReadAllText(LocalFile));
+
+        // A used file and the file of another contractor change nothing; a new one resets the password and keeps the work.
+        Assert.Throws<StoreException>(() => store.SetLogin(first, "ali", "Another-River-8"));
+        await Task.Delay(20);
+        var other = await LoginFile("دیگری");
+        Assert.Throws<StoreException>(() => store.SetLogin(other, "ali", "Another-River-8"));
+        await Assert.ThrowsAsync<StoreException>(() => Exchange.Compare(store, other));
+        store.SetLogin(await LoginFile(), "reza", "Another-River-8");
+        store = LocalStore.Open(LocalFile, false);
+        store.SignIn("reza", "Another-River-8");
+        Assert.Throws<StoreException>(() => store.SignIn("ali", password));
+        Assert.Single(await store.GetDays(First, Last));
+    }
+
+    [Fact]
+    public async Task Work_from_before_the_login_file_is_kept()
+    {
+        var old = new LocalStore(LocalFile);
+        await old.Save(Report(1));
+        Assert.True(old.Unnamed);
+        old.SetLogin(Exchange.Read(await Exchange.Export(new Office(Store(Report(1)), Lists), Me, First, Last, true)), "ali", "Karun-River-7");
+        Assert.Single(await new LocalStore(LocalFile).GetDays(First, Last));
     }
 
     [Fact]

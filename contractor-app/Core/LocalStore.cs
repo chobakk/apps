@@ -1,8 +1,12 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 namespace ContractorApp.Core;
+
+/// <summary>The one person who signs in on a contractor's computer. LoginFile is when the office made the file that allowed it.</summary>
+public record Account(string Contractor, string User, byte[] Salt, byte[] Hash, DateTime LoginFile);
 
 /// <summary>Reports and register rows kept on this computer: in one file when given a path, otherwise only in memory.</summary>
 public class LocalStore : IReportStore
@@ -12,6 +16,7 @@ public class LocalStore : IReportStore
         public Dictionary<string, List<Row>> Rows { get; init; } = [];
         public Dictionary<string, List<Choice>> Choices { get; init; } = [];
         public Dictionary<string, string[]> Columns { get; init; } = [];
+        public Account? Account { get; init; }
     }
 
     readonly string? _path;
@@ -21,6 +26,8 @@ public class LocalStore : IReportStore
     /// <summary>The office's lists that rows point at, as brought by its last file.</summary>
     Dictionary<string, List<Choice>> _choices = [];
 
+    /// <summary>Null until a login file of the office was used.</summary>
+    public Account? Account { get; private set; }
     protected Lookups Lookups { get; set; } = new([], [], [], []);
 
     public LocalStore() { }
@@ -38,13 +45,13 @@ public class LocalStore : IReportStore
                 throw new JsonException();
             Lookups = saved.Lookups with { Office = false };
             saved.Reports.ForEach(Put);
-            (_rows, _choices) = (saved.Rows, saved.Choices);
+            (_rows, _choices, Account) = (saved.Rows, saved.Choices, saved.Account);
             _written = File.GetLastWriteTimeUtc(path);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
         catch (JsonException e)
         {
-            throw new StoreException($"فایل اطلاعات این رایانه خراب است و دست‌نخورده باقی ماند. آن را با نسخه پشتیبان جایگزین کنید یا به جای دیگری ببرید:\n{path}", e);
+            throw new StoreException($"فایل اطلاعات خراب است و دست‌نخورده باقی ماند. نسخه پشتیبان یا فایل دیگری انتخاب کنید:\n{path}", e);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -52,19 +59,60 @@ public class LocalStore : IReportStore
         }
     }
 
-    public void SetLookups(Lookups lookups, Dictionary<string, List<Choice>>? choices = null)
+    /// <summary>For the login window. A file that should be there and is not is reported, and never replaced by an empty one.</summary>
+    public static LocalStore Open(string path, bool create)
+    {
+        if (!create && !File.Exists(path)) throw new StoreException($"فایل اطلاعات پیدا نشد یا در دسترس نیست. آن را به جای خود برگردانید یا فایل دیگری انتخاب کنید:\n{path}");
+        return new LocalStore(path);
+    }
+
+    /// <summary>
+    /// Whether this file of the office lets someone choose a user name and password here. One that was used, or is older than the used one, does not, so a found file is no way in.
+    /// Nothing proves that the office made it, and the data file itself is not encrypted: this keeps honest people apart, not an attacker.
+    /// </summary>
+    public void CheckLogin(ExchangeFile file)
+    {
+        if (!file.Login) throw new StoreException("این فایل، فایل ورود نیست. از دفتر «فایل ورود» بخواهید.");
+        if ((Account?.Contractor ?? (Lookups.Contractors is [var only] ? only : file.Contractor)) is var mine && mine != file.Contractor)
+            throw new StoreException($"این فایل مال «{file.Contractor}» است، ولی اطلاعات این رایانه مال «{mine}» است.");
+        if (file.CreatedUtc <= Account?.LoginFile) throw new StoreException("این فایل قبلاً استفاده شده یا قدیمی است. از دفتر فایل ورود تازه بخواهید.");
+    }
+
+    /// <summary>True when there is work here that no office file has named a contractor for yet.</summary>
+    public bool Unnamed => Account == null && Lookups.Contractors.Count != 1 && _reports.Count + _rows.Count > 0;
+
+    /// <summary>Takes the lists and the name from the office's login file, and the user name and password from the contractor. Reports and rows stay.</summary>
+    public void SetLogin(ExchangeFile file, string user, string password)
+    {
+        CheckLogin(file);
+        user = user.Trim();
+        if (user.Length is 0 or > 50) throw new StoreException("نام کاربری باید بین ۱ تا ۵۰ نویسه باشد.");
+        Passwords.Check(user, password);
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var account = new Account(file.Contractor, user, salt, Passwords.Slow(password, salt), file.CreatedUtc);
+        SetLookups(file.Lookups with { Contractors = [file.Contractor] }, file.Choices, account);
+    }
+
+    public void SignIn(string user, string password)
+    {
+        if (Account == null || !user.Trim().Equals(Account.User, StringComparison.OrdinalIgnoreCase) || !CryptographicOperations.FixedTimeEquals(Passwords.Slow(password, Account.Salt), Account.Hash))
+            throw new StoreException("نام کاربری یا رمز عبور درست نیست.");
+    }
+
+    public void SetLookups(Lookups lookups, Dictionary<string, List<Choice>>? choices = null, Account? account = null)
     {
         lock (_reports)
         {
             lookups = lookups with { Office = false, Rights = null };
             choices = choices is { Count: > 0 } ? choices : _choices;
-            Write(lookups, _reports, _rows, choices);
-            (Lookups, _choices) = (lookups, choices);
+            account ??= Account;
+            Write(lookups, _reports, _rows, choices, account);
+            (Lookups, _choices, Account) = (lookups, choices, account);
         }
     }
 
     // shortcut: every save rewrites the whole file, fine for some years of reports; one file per year when saving gets slow.
-    void Write(Lookups lookups, Dictionary<DateOnly, string> reports, Dictionary<string, List<Row>> rows, Dictionary<string, List<Choice>> choices)
+    void Write(Lookups lookups, Dictionary<DateOnly, string> reports, Dictionary<string, List<Row>> rows, Dictionary<string, List<Choice>> choices, Account? account)
     {
         if (_path == null) return;
         try
@@ -76,7 +124,7 @@ public class LocalStore : IReportStore
             var temp = _path + ".tmp";
             using (var file = File.Create(temp))
             {
-                file.Write(Encoding.UTF8.GetBytes($$"""{"lookups":{{JsonSerializer.Serialize(lookups, Rules.Json)}},"reports":[{{string.Join(",\n", reports.Values)}}],"rows":{{JsonSerializer.Serialize(rows, Rules.Json)}},"choices":{{JsonSerializer.Serialize(choices, Rules.Json)}},"columns":{{JsonSerializer.Serialize(Exchange.ColumnNames, Rules.Json)}}}"""));
+                file.Write(Encoding.UTF8.GetBytes($$"""{"lookups":{{JsonSerializer.Serialize(lookups, Rules.Json)}},"reports":[{{string.Join(",\n", reports.Values)}}],"rows":{{JsonSerializer.Serialize(rows, Rules.Json)}},"choices":{{JsonSerializer.Serialize(choices, Rules.Json)}},"columns":{{JsonSerializer.Serialize(Exchange.ColumnNames, Rules.Json)}},"account":{{JsonSerializer.Serialize(account, Rules.Json)}}}"""));
                 // On disk before the rename, so a power cut cannot leave an empty file in place of the old one.
                 file.Flush(true);
             }
@@ -91,6 +139,8 @@ public class LocalStore : IReportStore
     }
 
     public Task<Lookups> GetLookups() => Task.FromResult(Lookups);
+
+    public async Task<string> GetNumber(DateOnly date) => Rules.NumberFor(date, (await GetDays(DateOnly.MinValue, DateOnly.MaxValue)).Select(d => (d.ReportDate, d.ReportNo, 1)));
 
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to)
     {
@@ -115,7 +165,7 @@ public class LocalStore : IReportStore
             if (Get(report.ReportDate).Result.Version != report.Version) return Task.FromException<DailyReport>(new ConflictException());
             var copy = Rules.Copy(report);
             copy.Version++;
-            Write(Lookups, new(_reports) { [copy.ReportDate] = JsonSerializer.Serialize(copy, Rules.Json) }, _rows, _choices);
+            Write(Lookups, new(_reports) { [copy.ReportDate] = JsonSerializer.Serialize(copy, Rules.Json) }, _rows, _choices, Account);
             Put(copy);
             return Task.FromResult(copy);
         }
@@ -166,7 +216,7 @@ public class LocalStore : IReportStore
                 if (c.Values != null) rows.Add(new Row { Id = c.Id == 0 ? rows.Select(r => r.Id).DefaultIfEmpty().Max() + 1 : c.Id, Version = Guid.NewGuid().ToString("N"), Values = c.Values, Key = key == "" ? Guid.NewGuid().ToString("N") : key });
             }
             var all = new Dictionary<string, List<Row>>(_rows) { [table] = rows };
-            Write(Lookups, _reports, all, _choices);
+            Write(Lookups, _reports, all, _choices, Account);
             _rows = all;
             return Task.CompletedTask;
         }

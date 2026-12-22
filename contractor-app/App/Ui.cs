@@ -89,7 +89,7 @@ static class Ui
     /// <summary>The signs of the menu and the buttons by their caption, so that a command looks the same on every page. The codes are those of the Lucide font.</summary>
     static readonly Dictionary<string, char> SignOf = new()
     {
-        ["گزارش روزانه"] = '\uE086', ["انبار"] = '\uE3E6', ["صورت‌وضعیت"] = '\uE5AC', ["پایپینگ"] = '\uE53E', ["مدارک"] = '\uE247', ["اطلاعات پایه"] = '\uE0AD', ["گزارش‌ها و چاپ"] = '\uE2A3',
+        ["گزارش روزانه"] = '\uE086', ["بانک گزارش روزانه"] = '\uE0CB', ["انبار"] = '\uE3E6', ["صورت‌وضعیت"] = '\uE5AC', ["پایپینگ"] = '\uE53E', ["مدارک"] = '\uE247', ["اطلاعات پایه"] = '\uE0AD', ["گزارش‌ها و چاپ"] = '\uE2A3',
         ["پوسته تیره"] = '\uE11E', ["پوسته روشن"] = '\uE178', ["مدیریت دسترسی"] = '\uE1FF', ["تغییر رمز عبور"] = '\uE4A3', ["خروج و تغییر کاربر"] = '\uE10E', ["درباره برنامه"] = '\uE0F9',
         ["رفتن به امروز"] = '\uE2B7', ["چاپ"] = '\uE141', ["خروجی فایل"] = '\uE32A', ["ساخت فایل"] = '\uE32A', ["ورود فایل"] = '\uE318', ["انتخاب فایل"] = '\uE247', ["خروجی اکسل"] = '\uE326', ["ورود از اکسل"] = '\uE326',
         ["لغو تغییرات"] = '\uE2A1', ["ذخیره گزارش"] = '\uE14D', ["ذخیره"] = '\uE14D', ["ارسال گزارش"] = '\uE152', ["افزودن ردیف"] = '\uE13D', ["حذف ردیف"] = '\uE18E', ["حذف"] = '\uE18E', ["ویرایش"] = '\uE1F9', ["سربرگ"] = '\uE1F9',
@@ -215,6 +215,82 @@ static class Ui
     public static Task Briefly(Task load) => Task.WhenAny(load, Task.Delay(400));
 }
 
+/// <summary>One line of a right-click menu, grey without Run.</summary>
+record Act(string Text, Action? Run, string Keys = "");
+
+/// <summary>The right-click menu in the colours of the app. Text boxes get theirs by having Menu as their own; tables show it themselves.</summary>
+static class RightClick
+{
+    public static readonly ContextMenuStrip Menu = new() { ShowImageMargin = false, RightToLeft = RightToLeft.Yes, Renderer = new Painter() };
+
+    static RightClick() => Menu.Opening += (_, e) =>
+    {
+        if (Menu.SourceControl is not TextBoxBase box) return;
+        box.Focus();
+        Fill(box, Acts(box));
+        // It was empty, and an empty menu does not open.
+        e.Cancel = false;
+    };
+
+    public static void Show(Control owner, Point at, IEnumerable<Act?> acts)
+    {
+        Fill(owner, acts);
+        Menu.Show(owner, at);
+    }
+
+    static void Fill(Control owner, IEnumerable<Act?> acts)
+    {
+        foreach (var old in Menu.Items.Cast<ToolStripItem>().ToList()) old.Dispose();
+        Menu.Font = Ui.Body;
+        foreach (var act in acts)
+        {
+            if (act == null)
+            {
+                Menu.Items.Add(new ToolStripSeparator());
+                continue;
+            }
+            var item = new ToolStripMenuItem(act.Text) { Enabled = act.Run != null, ShortcutKeyDisplayString = act.Keys, Padding = new Padding(0, Ui.S(4), 0, Ui.S(4)) };
+            // After the menu has closed, since some of these replace the table it belongs to.
+            item.Click += (_, _) => owner.BeginInvoke(act.Run!);
+            Menu.Items.Add(item);
+        }
+    }
+
+    static IEnumerable<Act?> Acts(TextBoxBase box)
+    {
+        var (some, secret) = (box.SelectionLength > 0, box is TextBox { UseSystemPasswordChar: true });
+        var copy = new Act("کپی", some && !secret ? box.Copy : null, "Ctrl+C");
+        var all = new Act("انتخاب همه", box.TextLength > 0 ? box.SelectAll : null, "Ctrl+A");
+        return box.ReadOnly ? [copy, all] :
+        [
+            new("برگرداندن", box.CanUndo ? box.Undo : null, "Ctrl+Z"), null,
+            new("برش", some && !secret ? box.Cut : null, "Ctrl+X"), copy,
+            new("چسباندن", () => { if ((box as IDataGridViewEditingControl)?.EditingControlDataGridView is not EntryGrid grid || !grid.PasteBlock()) box.Paste(); }, "Ctrl+V"),
+            // Unlike setting SelectedText, this can be undone.
+            new("پاک کردن", some ? () => (box as TextBox)?.Paste("") : null, "Delete"), null, all,
+        ];
+    }
+
+    class Painter() : ToolStripProfessionalRenderer(new Colors())
+    {
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Enabled ? Ui.Ink : Ui.Edge;
+            base.OnRenderItemText(e);
+        }
+    }
+
+    class Colors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Ui.Page;
+        public override Color MenuBorder => Ui.Edge;
+        public override Color MenuItemBorder => Ui.Hover;
+        public override Color MenuItemSelected => Ui.Hover;
+        public override Color SeparatorDark => Ui.Line;
+        public override Color SeparatorLight => Ui.Page;
+    }
+}
+
 /// <summary>White rounded panel that holds a part of a screen.</summary>
 class Card : Panel
 {
@@ -315,7 +391,7 @@ class ActionButton : Button
             return;
         }
         // Sign and caption are centred as one; the caption gets the free room on its far side, so it is never cut.
-        var right = box.Right - Math.Max(Ui.S(8), (box.Width - Ui.TextWidth(Text, font) - Ui.S(23)) / 2);
+        var right = box.Right - Math.Max(Ui.S(5), (box.Width - Ui.TextWidth(Text, font) - Ui.S(23)) / 2);
         Ui.DrawSign(g, _sign, new Rectangle(right - Ui.S(18), box.Y, Ui.S(18), box.Height), signInk);
         Ui.Text(g, Text, font, Rectangle.FromLTRB(box.X, box.Y, right - Ui.S(23), box.Bottom), ink, TextFormatFlags.Right);
     }
@@ -494,6 +570,7 @@ class Field : Panel
         (_input, BackColor) = (input, Ui.Page);
         (input.BackColor, input.ForeColor, input.Font) = (Ui.Page, Ui.Ink, Ui.Body);
         Controls.Add(input);
+        if (input is TextBoxBase) input.ContextMenuStrip = RightClick.Menu;
         input.GotFocus += (_, _) => Invalidate();
         input.LostFocus += (_, _) => Invalidate();
         input.MouseEnter += (_, _) => Invalidate();

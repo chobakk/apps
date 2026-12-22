@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 using ContractorApp.Core;
 using static ContractorApp.App.Ui;
 
@@ -147,8 +148,7 @@ partial class RegisterPage : Panel, IShortcuts
     List<RowChange> Changes() =>
     [
         .. _removed.Select(r => new RowChange(r.Id, r.Version, null)),
-        // New rows go in at the top, so the reverse is the order they were typed in.
-        .. _lines.AsEnumerable().Reverse().Where(l => !l.Values.SequenceEqual(l.Stored.Values)).Select(l => new RowChange(l.Stored.Id, l.Stored.Version, l.Values)),
+        .. _lines.Where(l => !l.Values.SequenceEqual(l.Stored.Values)).Select(l => new RowChange(l.Stored.Id, l.Stored.Version, l.Values)),
     ];
 
     async Task Save()
@@ -243,16 +243,16 @@ partial class RegisterPage : Panel, IShortcuts
         _lines.AddRange(Copy(state.Lines));
         _removed.Clear();
         _removed.AddRange(state.Removed);
-        _grid.RowCount = _lines.Count;
+        _grid.Fit();
         _grid.Invalidate();
         Check();
     }
 
-    async Task Sort(Col col)
+    /// <summary>By a column name, with a minus for last first, or empty for newest first.</summary>
+    async Task Sort(string sort)
     {
         if (_loading || !MayDiscard()) return;
-        // Up, down, then back to newest first.
-        (_sort, _skip) = (_sort == col.Name ? "-" + col.Name : _sort == "-" + col.Name ? "" : col.Name, 0);
+        (_sort, _skip) = (sort, 0);
         await LoadRows();
     }
 
@@ -276,7 +276,7 @@ partial class RegisterPage : Panel, IShortcuts
         {
             var cols = _register.Columns.Index().Where(c => _grid.Columns[c.Index].Visible).ToList();
             var rows = await _store.GetAllRows(_register.Name, _search, _sort);
-            ExcelFile.Save(this, _register.Title, [.. cols.Select(c => (c.Item.Title, c.Item.Weight))], rows.ConvertAll(r => cols.Select(c => Amount(c.Item, r.Values[c.Index]) is { } number ? number : (object)Show(c.Item, r.Values[c.Index])).ToArray()));
+            ExcelFile.Save(this, ExcelFile.Today(_register.Title), [new(_register.Title, [.. cols.Select(c => (c.Item.Title, c.Item.Weight))], rows.ConvertAll(r => cols.Select(c => Amount(c.Item, r.Values[c.Index]) is { } number ? number : (object)Show(c.Item, r.Values[c.Index])).ToArray()))]);
         }
         catch (StoreException e) { ShowMessage(e.Message); }
         finally { (_saving, Enabled, _progress.Visible) = (false, true, false); }
@@ -307,17 +307,6 @@ partial class RegisterPage : Panel, IShortcuts
         UpdateState();
     }
 
-    void AddRow()
-    {
-        _grid.EndEdit();
-        _lines.Insert(0, NewLine());
-        _grid.RowCount = _lines.Count;
-        _grid.Invalidate();
-        Touch();
-        _grid.CurrentCell = _grid[0, 0];
-        _grid.Focus();
-    }
-
     Line NewLine() => new(new Row { Values = Enumerable.Repeat("", _register.Columns.Length).ToArray() }, Enumerable.Repeat("", _register.Columns.Length).ToArray());
 
     void RemoveRow()
@@ -331,7 +320,7 @@ partial class RegisterPage : Panel, IShortcuts
             if (_lines[row].Stored is { Id: > 0 } stored) _removed.Add(stored);
             _lines.RemoveAt(row);
         }
-        _grid.RowCount = _lines.Count;
+        _grid.Fit();
         _grid.Invalidate();
         Touch();
     }
@@ -393,9 +382,10 @@ partial class RegisterPage : Panel, IShortcuts
             if (_sort.TrimStart('-') == col.Name) _grid.SortMark = (i, _sort[0] == '-');
             if (col.Kind == Kind.Text && _grid.Columns[i] is DataGridViewTextBoxColumn column) column.MaxInputLength = col.Size;
         }
-        _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left) await Sort(cols[e.ColumnIndex]); };
-        // Rows pasted onto a new row are all new. Only a paste that starts on a stored row changes stored ones.
-        _grid.Room = (first, row) => { if (row == _lines.Count || _lines[first].Stored.Id == 0 && _lines[row].Stored.Id != 0) _lines.Insert(row, NewLine()); };
+        // Up, down, then back to newest first.
+        _grid.ColumnHeaderMouseClick += async (_, e) => { if (e.Button == MouseButtons.Left && cols[e.ColumnIndex].Name is var name) await Sort(_sort == name ? "-" + name : _sort == "-" + name ? "" : name); };
+        _grid.More = cell => Acts(cols[cell.ColumnIndex], $"{cell.Value}");
+        if (!Locked) _grid.Add = from => _lines.Add(from is { } row ? NewLine() with { Values = [.. _lines[row].Values] } : NewLine());
         _grid.Notice += ShowMessage;
         _grid.Edited += Touch;
         _grid.Rejected += text =>
@@ -413,6 +403,18 @@ partial class RegisterPage : Panel, IShortcuts
         _count.Text = _total == 0 ? "ردیفی پیدا نشد" : Shamsi.Digits($"ردیف {_skip + 1:#,0} تا {_skip + _lines.Count:#,0} از {_total:#,0}");
         UpdateState();
     }
+
+    IEnumerable<Act?> Acts(Col col, string value) =>
+    [
+        .. Locked ? Array.Empty<Act?>() : [new("حذف ردیف", _grid.Chosen().Count > 0 ? RemoveRow : null), new("برگرداندن آخرین تغییر", _history.CanUndo ? () => Undo(true) : null, "Ctrl+Z")],
+        null,
+        new("مرتب‌سازی از کم به زیاد", () => _ = Sort(col.Name)),
+        new("مرتب‌سازی از زیاد به کم", () => _ = Sort("-" + col.Name)),
+        // The search looks into texts and names only.
+        new("جستجوی همین مقدار", value != "" && (col.Kind == Kind.Text || col.Ref != null) ? () => { _box.Text = value; _ = Search(); } : null),
+        null,
+        new("خروجی اکسل", _excel.Enabled ? _excel.PerformClick : null),
+    ];
 
     void UpdateState()
     {
@@ -459,7 +461,7 @@ partial class RegisterPage : Panel, IShortcuts
             button.Margin = new Padding(0, 0, S(8), 0);
             actions.Controls.Add(button);
         }
-        _add.Click += (_, _) => AddRow();
+        _add.Click += (_, _) => _grid.NewRow();
         _remove.Click += (_, _) => RemoveRow();
         _print.Click += (_, _) => PrintRows();
         _excel.Click += async (_, _) => await Export();
@@ -552,19 +554,66 @@ class PickForm : Form
 /// <summary>Asks where an Excel file goes, saves it there and opens it.</summary>
 static class ExcelFile
 {
-    public static void Save(IWin32Window owner, string title, (string Title, int Weight)[] columns, List<object[]> rows, bool english = false)
+    public static void Save(IWin32Window owner, string name, Tab[] tabs, bool english = false)
     {
-        using var save = new SaveFileDialog { Filter = "Excel (*.xlsx)|*.xlsx", DefaultExt = "xlsx", FileName = $"{title} {Shamsi.Latin(Shamsi.Short(DateOnly.FromDateTime(DateTime.Today))).Replace('/', '-')}" };
-        if (save.ShowDialog(owner) != DialogResult.OK) return;
+        if (AskPath(owner, name, "Excel", "xlsx") is not { } path) return;
         try
         {
-            File.WriteAllBytes(save.FileName, Excel.File(title, columns, rows, english));
-            Process.Start(new ProcessStartInfo(save.FileName) { UseShellExecute = true })?.Dispose();
+            File.WriteAllBytes(path, Excel.File(tabs, english));
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new StoreException("فایل ذخیره نشد. اگر همین فایل در اکسل باز است آن را ببندید و دوباره تلاش کنید.", e); }
         // Saved, but this computer has no program for it.
         catch (Win32Exception) { }
     }
+
+    public static string Today(string title) => $"{title} {Shamsi.Latin(Shamsi.Short(DateOnly.FromDateTime(DateTime.Today)))}";
+
+    /// <summary>Where to save, or null.</summary>
+    public static string? AskPath(IWin32Window owner, string name, string kind, string extension)
+    {
+        using var save = new SaveFileDialog { Filter = $"{kind} (*.{extension})|*.{extension}", DefaultExt = extension, FileName = string.Join("-", name.Split(Path.GetInvalidFileNameChars())) };
+        return save.ShowDialog(owner) == DialogResult.OK ? save.FileName : null;
+    }
+}
+
+/// <summary>Turns a finished page into a PDF file with Edge, which every Windows 10 and 11 has, or Chrome, working unseen.</summary>
+static class PdfFile
+{
+    public static async Task Save(IWin32Window owner, string name, string html)
+    {
+        if (ExcelFile.AskPath(owner, name, "PDF", "pdf") is not { } path) return;
+        // Its own profile: with the user's one, an open browser would take the work over and this one would end at once.
+        var folder = Directory.CreateTempSubdirectory("contractor-pdf-").FullName;
+        try
+        {
+            var (page, made) = (Path.Combine(folder, "page.html"), Path.Combine(folder, "page.pdf"));
+            await File.WriteAllTextAsync(page, html.Replace(Core.Print.OnOpen, ""));
+            using var browser = Process.Start(new ProcessStartInfo(Browser(), ["--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", "--no-pdf-header-footer", $"--user-data-dir={Path.Combine(folder, "profile")}", $"--print-to-pdf={made}", new Uri(page).AbsoluteUri]))!;
+            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            try { await browser.WaitForExitAsync(limit.Token); }
+            catch (OperationCanceledException) { browser.Kill(true); }
+            if (new FileInfo(made) is not { Exists: true, Length: > 0 }) throw new StoreException("فایل PDF ساخته نشد. «چاپ» را بزنید و در پنجره چاپ «Save as PDF» را انتخاب کنید.");
+            File.Copy(made, path, true);
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new StoreException("فایل ذخیره نشد. اگر همین فایل باز است آن را ببندید و دوباره تلاش کنید.", e); }
+        // Saved, but this computer has no program for it.
+        catch (Win32Exception) when (File.Exists(path)) { }
+        finally
+        {
+            // The browser's helpers may hold their files a little longer.
+            for (var left = 5; left > 0; left--)
+                try { Directory.Delete(folder, true); break; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await Task.Delay(500); }
+        }
+    }
+
+    static string Browser() => (from name in new[] { "msedge.exe", "chrome.exe" }
+        from root in new[] { Registry.LocalMachine, Registry.CurrentUser }
+        select root.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{name}")?.GetValue(null) as string into path
+        where File.Exists(path?.Trim('"')) select path.Trim('"')).FirstOrDefault()
+        ?? throw new StoreException("برای ساختن PDF مرورگر Edge یا Chrome لازم است و روی این رایانه پیدا نشد.");
 }
 
 /// <summary>Hands a finished page to the browser, which prints it or saves it as PDF.</summary>

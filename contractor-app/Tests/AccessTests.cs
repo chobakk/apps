@@ -63,6 +63,13 @@ public class AccessTests : OldDatabase
         await Assert.ThrowsAsync<StoreException>(() => store.GetRows(goods, "", 0));
         await Assert.ThrowsAsync<StoreException>(() => system.DeleteTeam("T"));
 
+        // The archive alone lets one read the daily reports, not write them.
+        await system.SaveTeam("T", Only((Access.Daily, 0), (Access.Archive, 2)));
+        var day = await store.Get(new(2026, 1, 1));
+        await Assert.ThrowsAsync<StoreException>(() => store.Save(day));
+        await Sql(_new, "SELECT * FROM Tbl_Narrative", _user, Password);
+        await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "UPDATE Tbl_Narrative SET Tag = 'y'", _user, Password));
+
         // An empty password keeps the old one, and no grant is every right again.
         await system.SaveUser(_user, "", null, new(null, null));
         await store.SaveRows(goods, []);
@@ -78,7 +85,7 @@ public class AccessTests : OldDatabase
         await Sql(_new, "INSERT Tbl_Contractor (ConName) VALUES ('Alpha')");
         await using var system = new OldSystem(To(_new));
         await system.SaveUser(_off, Password, "Alpha", new(null, Only((Access.Daily, 1))));
-        // As the web service does it: its own login, with the name of the person who signed in.
+        // The connection of an administrator, with the name of the person.
         SqlStore store = new(To(_new), _off, "Alpha");
         var report = await store.Get(new(2026, 1, 1));
         await Assert.ThrowsAsync<StoreException>(() => store.Save(report));
@@ -147,12 +154,23 @@ public class AccessTests : OldDatabase
     }
 
     [Fact]
+    public void Administrator_password_is_checked_without_a_server()
+    {
+        var hash = Hash(AdminPassword);
+        Assert.True(Passwords.IsAdmin(AdminPassword, hash));
+        Assert.False(Passwords.IsAdmin(AdminPassword + "x", hash));
+    }
+
+    [Fact]
     public void Rights_name_every_part_of_the_app()
     {
         Assert.Equal(2, Access.Level(null, Store));
         Assert.Equal(0, Access.Level([], Store));
         Assert.True(Access.Files(null, 2));
         Assert.False(Access.Files(Only((Access.Daily, 2)), 1));
-        Assert.Equal(Registers.All.Select(r => r.Module).Distinct().Count() + 2, Access.Parts.Length);
+        Assert.Equal(Registers.All.Select(r => r.Module).Distinct().Count() + 3, Access.Parts.Length);
+        // Rights from before the archive follow the daily report.
+        Assert.Equal(1, Access.Level(Only((Access.Daily, 1)), Access.Archive));
+        Assert.Equal(0, Access.Level(Only((Access.Daily, 1), (Access.Archive, 0)), Access.Archive));
     }
 }
