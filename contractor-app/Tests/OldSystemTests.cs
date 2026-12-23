@@ -126,15 +126,14 @@ public class OldSystemTests : OldDatabase
         await using var old = new OldSystem(To(_new));
         await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(_user, "new'password", "C"));
         await old.SaveUser(_user, "new'password", " c ");
-        Assert.Equal("c", await SqlStore.ContractorOf(To(_new), _user));
+        Assert.Equal("c", await Sql(_new, $"SELECT Contractor FROM App_UserContractor WHERE UserID = '{_user}'"));
         await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT 1", _user, password));
-        // A contractor's login proves who it is and can read nothing itself.
-        Assert.False(await SqlStore.Login(To(_new, _user, "new'password")));
+        // A contractor's login can read nothing.
         var tables = (string)(await Sql(_new, "SELECT STRING_AGG(name, ',') FROM sys.objects WHERE type IN ('U', 'V') AND schema_id = 1"))!;
         foreach (var table in tables.Split(',')) await Assert.ThrowsAsync<SqlException>(() => Sql(_new, $"SELECT * FROM {table}", _user, "new'password"));
         await old.SaveUser(_user, "new'password", null);
-        Assert.True(await SqlStore.Login(To(_new, _user, "new'password")));
-        Assert.Equal("", await SqlStore.ContractorOf(To(_new), _user));
+        await SqlStore.CheckOffice(To(_new, _user, "new'password"));
+        Assert.Equal(0, await Sql(_new, "SELECT COUNT(*) FROM App_UserContractor"));
 
         await Assert.ThrowsAsync<StoreException>(() => old.SaveUser(_taken, "password-1", null));
         await Sql("master", "SELECT 1", _taken, "Another-login-1");
@@ -150,7 +149,7 @@ public class OldSystemTests : OldDatabase
     public async Task Database_of_an_earlier_version_is_brought_up_to_date()
     {
         await Import();
-        await Sql(_new, "DROP TABLE App_Owner; DROP TABLE App_UserContractor; DROP TABLE App_AccessChange; GRANT SELECT, INSERT, UPDATE, DELETE ON Tbl_Narrative TO app_contractor; INSERT Tbl_Contractor (ConName) VALUES ('c')");
+        await Sql(_new, "DROP TABLE App_Owner; DROP TABLE App_UserContractor; GRANT SELECT, INSERT, UPDATE, DELETE ON Tbl_Narrative TO app_contractor; INSERT Tbl_Contractor (ConName) VALUES ('c')");
         await using var old = new OldSystem(To(_new));
         for (var i = 0; i < 2; i++) await old.SaveUser(_user, "password-1", "c");
         await Assert.ThrowsAsync<SqlException>(() => Sql(_new, "SELECT * FROM Tbl_Narrative", _user, "password-1"));
@@ -192,6 +191,10 @@ public class OldSystemTests : OldDatabase
         day.Narratives[0].Qty = 10;
         await store.Save(day);
         Assert.Equal(10m, await Sql(_old, "SELECT Qty FROM Tbl_Narrative WHERE ID = 1", _taken, "Another-login-1"));
+        Assert.Equal("R3", await store.GetNumber(new(2026, 1, 3)));
+        // The old program stores the name, this one the login; both show as the name.
+        await Sql(_old, "UPDATE Tbl_Narrative SET UserData = N'همکار' WHERE ID = 2");
+        Assert.Equal("نمونه ۱، همکار", Assert.Single(await store.GetDays(day.ReportDate, day.ReportDate)).People);
 
         // Again, with somebody new and a changed password in the old program: only the new person is added.
         await Sql(_old, $"INSERT Tbl_Contractor (ConName) VALUES ('c'); UPDATE Tbl_Users SET Pass = 'other-1' WHERE UserID = '{_user}'; DELETE Tbl_Users WHERE UserID = '{_off}'; DROP USER {_off}; DROP LOGIN {_off}; INSERT Tbl_Users (UserID, UserName, Pass, Active) VALUES ('{_off}', 'n', 'x', 1)");
@@ -199,7 +202,7 @@ public class OldSystemTests : OldDatabase
         await SqlStore.CheckOffice(To(_old, _user, "a'b]1"));
         await SqlStore.CheckOffice(To(_old, _off, "x"));
         await old.SaveUser(_off, "password-1", "c");
-        Assert.Contains("اینترنت", (await Assert.ThrowsAsync<StoreException>(() => SqlStore.CheckOffice(To(_old, _off, "password-1")))).Message);
+        Assert.Contains("بدون اتصال", (await Assert.ThrowsAsync<StoreException>(() => SqlStore.CheckOffice(To(_old, _off, "password-1")))).Message);
         await Assert.ThrowsAsync<SqlException>(() => Sql(_old, "SELECT * FROM Tbl_Narrative", _off, "password-1"));
 
         // An older backup must never be merged into the live data.

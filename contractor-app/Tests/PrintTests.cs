@@ -9,27 +9,27 @@ public class PrintTests
     [Fact]
     public void Values_are_encoded()
     {
-        var report = Print.Report(new()
+        var report = Print.Report([new()
         {
             ReportDate = Day, ReportNo = Attack, Weather = new() { SiteStatus = Attack }, Narratives = [new() { Activity = Attack }], ManPower = [new() { JobId = 5, LocalDay = 1 }],
             Machinery = [new() { MachinId = 5, DayQty = 1 }], Comments = new() { Hse = Attack },
-        }, Lists with { JobTitles = [new(5, Attack, "", true)], Machines = [new(5, Attack, "")] });
+        }], Lists with { JobTitles = [new(5, Attack, "", true)], Machines = [new(5, Attack, "")] });
         var register = Registers.Find("Tbl_Size");
         var table = Print.Table(register, Attack, [[Attack, "", ""]]);
         Assert.All([report, table], html => Assert.DoesNotContain("<script", html));
-        Assert.Equal(6, report.Split("&lt;script&gt;").Length - 1);
+        Assert.Equal(8, report.Split("&lt;script&gt;").Length - 1);
         Assert.Equal(2, table.Split("&lt;script&gt;").Length - 1);
     }
 
     [Fact]
     public void Manpower_and_machinery_are_summed_and_idle_lines_left_out()
     {
-        var html = Print.Report(new()
+        var html = Print.Report([new()
         {
             ReportDate = Day,
             ManPower = [new() { JobId = 1, LocalDay = 1000, LocalNight = 2, NonLocalRest = 4 }, new() { JobId = 2, NonLocalDay = 3 }, new() { JobId = 99, LocalRest = 1 }, new() { JobId = 98 }],
             Machinery = [new() { MachinId = 1, DayQty = 2, RepairQty = 1 }, new() { MachinId = 7, NightQty = 5 }],
-        }, Lists);
+        }], Lists);
         Assert.Contains(Sum("جمع مستقیم", "۱,۰۰۰", "۲", "۰", "۰", "۰", "۴", "۱,۰۰۲"), html);
         Assert.Contains(Sum("جمع غیرمستقیم", "۰", "۰", "۱", "۳", "۰", "۰", "۳"), html);
         Assert.Contains(Sum("جمع", "۱,۰۰۰", "۲", "۱", "۳", "۰", "۴", "۱,۰۰۵"), html);
@@ -43,7 +43,7 @@ public class PrintTests
     [Fact]
     public void Empty_report_and_table_still_make_a_page()
     {
-        Assert.All([Print.Report(new() { ReportDate = Day }, new([], [], [], [])), Print.Table(Registers.Find("Tbl_Line"), "", [])], html =>
+        Assert.All([Print.Report([new() { ReportDate = Day }], new([], [], [], [])), Print.Table(Registers.Find("Tbl_Line"), "", [])], html =>
         {
             Assert.EndsWith("</html>", html.TrimEnd());
             Assert.Contains("موردی ثبت نشده است.", html);

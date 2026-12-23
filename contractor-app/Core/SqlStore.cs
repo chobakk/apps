@@ -10,7 +10,7 @@ namespace ContractorApp.Core;
 /// Reads and writes the SQL Server database. userName is stored with every activity line.
 /// With a contractor every query is limited to that contractor's rows, whatever the caller asks for; null is the office.
 /// </summary>
-public class SqlStore(string connectionString, string userName, string? contractor) : IReportStore, IAccount
+public class SqlStore(string connectionString, string userName, string? contractor) : IReportStore
 {
     /// <summary>An empty name would otherwise match nothing or everything, depending on the query.</summary>
     readonly string? _contractor = contractor?.Trim() is "" ? throw new StoreException("نام کاربری شما به هیچ پیمانکاری وصل نیست. از دفتر بخواهید آن را تنظیم کند.") : contractor?.Trim();
@@ -64,21 +64,9 @@ public class SqlStore(string connectionString, string userName, string? contract
 
     async Task Need(string part, int level)
     {
-        if (Access.Level(await Rights(), part) < level) throw new StoreException(level == 2 ? $"شما اجازه ورود داده در «{part}» را ندارید." : $"شما به «{part}» دسترسی ندارید.");
+        var rights = await Rights();
+        if (part == Access.Daily && level == 1 ? !Access.ReadsDaily(rights) : Access.Level(rights, part) < level) throw new StoreException(level == 2 ? $"شما اجازه ورود داده در «{part}» را ندارید." : $"شما به «{part}» دسترسی ندارید.");
     }
-
-    /// <summary>For the web service. SQL Server itself checks the password. True for the office, false for a contractor, null when it is wrong or the user belongs to neither role.</summary>
-    public static Task<bool?> Login(string connectionString) => Run<bool?>(async () =>
-    {
-        await using var db = new SqlConnection(connectionString);
-        try { await db.OpenAsync(); }
-        // 18456 wrong password or disabled, 4060 no access to this database, 18486 to 18488 locked, expired or due for a change. All look the same from outside.
-        catch (SqlException e) when (e.Number is 18456 or 18470 or 18486 or 18487 or 18488 or 4060) { return null; }
-        var role = (int)(await Command(db, null, """
-            SELECT CASE WHEN IS_ROLEMEMBER('app_office') = 1 THEN 2 WHEN IS_ROLEMEMBER('app_contractor') = 1 THEN 1 ELSE 0 END
-            """).ExecuteScalarAsync())!;
-        return role == 0 ? null : role > 1;
-    });
 
     /// <summary>For the login window: returns when someone of the office, or an administrator, can work with this database, and otherwise says what is in the way.</summary>
     public static Task CheckOffice(string connectionString) => Run(async () =>
@@ -94,7 +82,7 @@ public class SqlStore(string connectionString, string userName, string? contract
         return problem switch
         {
             0 => true,
-            1 => throw new StoreException("کاربران پیمانکار، در دفتر هم، از زبانه «اینترنت» وارد می‌شوند."),
+            1 => throw new StoreException("این نام کاربری برای پیمانکار است. پیمانکاران با «بدون اتصال» وارد می‌شوند."),
             2 => throw new StoreException("این پایگاه داده هنوز آماده این برنامه نیست. مدیر سرور باید یک بار «راه‌اندازی پایگاه داده» را بزند."),
             _ => throw new StoreException("سرور وصل است، ولی این پایگاه داده برای این برنامه نیست یا این کاربر اجازه ورود به برنامه را ندارد."),
         };
@@ -107,23 +95,6 @@ public class SqlStore(string connectionString, string userName, string? contract
         await db.OpenAsync();
         await using var r = await Command(db, null, "SELECT name FROM sys.databases WHERE database_id > 4 AND HAS_DBACCESS(name) = 1 ORDER BY name").ExecuteReaderAsync();
         return await List(r, x => x.GetString(0));
-    });
-
-    /// <summary>The contractor a login works for, "" when none was set. Needs an office connection: contractors' own logins can read no table.</summary>
-    public static Task<string> ContractorOf(string connectionString, string user) => Run(async () =>
-    {
-        await using var db = new SqlConnection(connectionString);
-        await db.OpenAsync();
-        return await Command(db, null, "SELECT Contractor FROM dbo.App_UserContractor WHERE UserID = @user", ("user", user)).ExecuteScalarAsync() as string ?? "";
-    });
-
-    /// <summary>True when an administrator blocked or changed this login since the given moment (UTC). Needs an office connection.</summary>
-    public static Task<bool> AccessChanged(string connectionString, string user, DateTime since) => Run(async () =>
-    {
-        await using var db = new SqlConnection(connectionString);
-        await db.OpenAsync();
-        // The type AddWithValue picks for a date is too coarse, and starts in 1753.
-        return await Command(db, null, "SELECT 1 FROM dbo.App_AccessChange WHERE UserID = @user AND At >= CAST(@since AS datetime2)", ("user", user), ("since", since.ToString("O", CultureInfo.InvariantCulture))).ExecuteScalarAsync() != null;
     });
 
     /// <summary>SQL that is true when the column holds the name in @contractor. Exact, so that two similar names never share rows.</summary>
@@ -180,6 +151,7 @@ public class SqlStore(string connectionString, string userName, string? contract
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to) => Run(async () =>
     {
         await Need(Access.Daily, 1);
+        var people = $"FROM dbo.Tbl_Narrative n WHERE ReportDate BETWEEN @from AND @to AND UserData <> '' AND (@contractor IS NULL OR {Same("SubContractor")})";
         await using var db = await Open();
         await using var r = await Command(db, null, $"""
             SELECT ReportDate, ISNULL(MAX(ReportNo), ''), SUM(Present * Mine) FROM (
@@ -188,9 +160,30 @@ public class SqlStore(string connectionString, string userName, string? contract
                 UNION ALL SELECT ReportDate, NULL, ISNULL(LocalDay, 0) + ISNULL(LocalNight, 0) + ISNULL(NonLocalDay, 0) + ISNULL(NonLocalNight, 0), IIF(@contractor IS NULL OR {Same("o.Contractor")}, 1, 0)
                     FROM dbo.Tbl_ManPower t {OwnerJoin("Tbl_ManPower", "ID")}
                 UNION ALL SELECT ReportDate, NULL, 0, IIF(@contractor IS NULL OR {Same("o.Contractor")}, 1, 0) FROM dbo.Tbl_Machinary t {OwnerJoin("Tbl_Machinary", "ID")}) d
-            WHERE ReportDate BETWEEN @from AND @to GROUP BY ReportDate HAVING SUM(Mine) > 0
+            WHERE ReportDate BETWEEN @from AND @to GROUP BY ReportDate HAVING SUM(Mine) > 0;
+            -- The old program stores the name of a person, this one the login. A database prepared before this version does not let the office read the names yet.
+            IF HAS_PERMS_BY_NAME('dbo.Tbl_Users', 'OBJECT', 'SELECT', 'UserName', 'COLUMN') = 1
+                SELECT DISTINCT ReportDate, COALESCE((SELECT TOP 1 u.UserName FROM dbo.Tbl_Users u WHERE u.UserID COLLATE DATABASE_DEFAULT = n.UserData COLLATE DATABASE_DEFAULT), n.UserData COLLATE DATABASE_DEFAULT) {people}
+            ELSE SELECT DISTINCT ReportDate, UserData {people};
             """, ("from", from), ("to", to), ("contractor", _contractor)).ExecuteReaderAsync();
-        return await List(r, x => new DaySummary(x.GetFieldValue<DateOnly>(0), x.GetString(1).Trim(), x.GetInt32(2)));
+        var days = await List(r, x => new DaySummary(x.GetFieldValue<DateOnly>(0), x.GetString(1).Trim(), x.GetInt32(2)));
+        await r.NextResultAsync();
+        var names = (await List(r, x => (Day: x.GetFieldValue<DateOnly>(0), Name: x.GetString(1).Trim()))).ToLookup(x => x.Day, x => x.Name);
+        return days.ConvertAll(d => d with { People = string.Join("، ", names[d.ReportDate].Distinct().Order()) });
+    });
+
+    public Task<string> GetNumber(DateOnly date) => Run(async () =>
+    {
+        await Need(Access.Daily, 1);
+        await using var db = await Open();
+        // Far more than the few days that count, in case some have several numbers.
+        await using var r = await Command(db, null, """
+            SELECT TOP 100 ReportDate, ReportNo, COUNT(*) FROM (
+                SELECT ReportDate, ReportNo COLLATE DATABASE_DEFAULT ReportNo FROM dbo.Tbl_Narrative
+                UNION ALL SELECT ReportDate, ReportNo COLLATE DATABASE_DEFAULT FROM dbo.Tbl_WeatherDaily) n
+            WHERE ReportDate IS NOT NULL AND ReportNo LIKE '%[0-9]' GROUP BY ReportDate, ReportNo ORDER BY ABS(DATEDIFF(day, ReportDate, @date)), COUNT(*) DESC
+            """, ("date", date)).ExecuteReaderAsync();
+        return Rules.NumberFor(date, await List(r, x => (x.GetFieldValue<DateOnly>(0), x.GetString(1).Trim(), x.GetInt32(2))));
     });
 
     public Task<DailyReport> Get(DateOnly date) => Run(async () =>

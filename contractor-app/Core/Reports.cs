@@ -11,6 +11,8 @@ public record Sheet(string Title, string Subtitle, (string Title, int Weight)[] 
     public string[] Signs { get; init; } = [];
     /// <summary>Printed left to right, as the invoice papers for the client are.</summary>
     public bool English { get; init; }
+    /// <summary>For the list of daily reports: the report behind each row.</summary>
+    public List<DailyReport>? Days { get; init; }
 }
 
 public record Letterhead(string Project, string Employer, string Contractor);
@@ -45,6 +47,9 @@ public static class Reports
         Invoice("۱۱ WPA extra work", d => Quantities(d, "WPA QUANTITY SHEET (EXTRA WORK)", d.Lines.Where(l => l.Code == ""))),
     ];
 
+    /// <summary>Has a page of its own.</summary>
+    public static readonly ReportKind Archive = new(Access.Archive, false, false, Daily);
+
     static ReportKind Invoice(string title, Func<InvoiceData, Sheet> make) => new(title, true, true, async (store, ask) => make(await Load(store, ask)));
 
     // ---- for a period ----
@@ -65,6 +70,168 @@ public static class Reports
     {
         var all = Shamsi.Key(string.Join(" ", texts));
         return Shamsi.Key(ask.Filter).Split(' ', StringSplitOptions.RemoveEmptyEntries).All(w => all.Contains(w, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The days that match, newest first. All words of the filter have to be about the day itself or in one of its lines.</summary>
+    static async Task<Sheet> Daily(IReportStore store, Ask ask)
+    {
+        var lookups = await store.GetLookups();
+        var (job, machine) = Names(lookups);
+        var days = await Days(store, ask);
+        var people = (await store.GetDays(ask.From, ask.To)).ToLookup(d => d.ReportDate, d => d.People);
+        string Who(DailyReport r) => string.Join("، ", people[r.ReportDate]);
+        var found = days.Where(r =>
+        {
+            var day = string.Join(" ", Shamsi.Short(r.ReportDate), Shamsi.Long(r.ReportDate), r.ReportNo, r.Weather.SiteStatus, r.Weather.WorkShift, Who(r), r.Comments.Client, r.Comments.Contractor, r.Comments.Hse);
+            return r.Narratives.Select(n => string.Join(" ", n.Caption, n.Unit, n.Activity, n.Description, n.Tag, n.Eleman, n.Axis, n.Uom, n.SubContractor))
+                .Concat(r.ManPower.Where(m => m.Present() + m.Resting() > 0).Select(m => $"{job(m.JobId)} {m.SubContractor}"))
+                .Concat(r.Machinery.Where(m => m.DayQty + m.NightQty + m.IdleQty + m.RepairQty > 0).Select(m => $"{machine(m.MachinId)} {m.SubContractor}"))
+                .Append("").Any(line => Matches(ask, day, line));
+        }).Reverse().ToList();
+        return new(Access.Archive, Period(ask), DayColumns, found.Select(r => DayRow(r, Who(r))).ToList()) { Days = found };
+    }
+
+    static readonly (string, int)[] DayColumns = [("شماره گزارش", 13), ("تاریخ", 11), ("وضعیت هوا", 9), ("شیفت", 8), ("کمینه دما", 7), ("بیشینه دما", 7), ("نفرات حاضر", 8), ("ماشین‌آلات فعال", 9), ("فعالیت‌ها", 8), ("ثبت‌کننده", 18)];
+
+    static string[] DayRow(DailyReport r, string people) => [r.ReportNo, Shamsi.Short(r.ReportDate), r.Weather.SiteStatus, r.Weather.WorkShift, Shamsi.Digits($"{r.Weather.TempMin}"), Shamsi.Digits($"{r.Weather.TempMax}"),
+        Fa(r.ManPower.Sum(m => m.Present())), Fa(r.Machinery.Sum(m => m.DayQty + m.NightQty)), Fa(r.Narratives.Count), people];
+
+    /// <summary>Two jobs with one name carry their code too, so that each can be found again.</summary>
+    static (Func<int, string> Job, Func<int, string> Machine) Names(Lookups lookups)
+    {
+        var (jobs, machines) = (Labels(lookups.JobTitles.Select(j => (j.Id, j.Name))), Labels(lookups.Machines.Select(m => (m.Id, m.Name))));
+        return (id => jobs.GetValueOrDefault(id) ?? Shamsi.Digits($"کد {id}"), id => machines.GetValueOrDefault(id) ?? Shamsi.Digits($"کد {id}"));
+    }
+
+    static Dictionary<int, string> Labels(IEnumerable<(int Id, string Name)> list) => list.GroupBy(x => Shamsi.Key(x.Name.Trim()))
+        .SelectMany(g => g.Select(x => (x.Id, Label: g.Key == "" || g.Count() > 1 ? $"{x.Name.Trim()} (" + Shamsi.Digits($"کد {x.Id})") : x.Name.Trim()))).ToDictionary(x => x.Id, x => x.Label.Trim());
+
+    /// <summary>The sheet of days has this column only in a contractor's file. It tells the office whose rows these are.</summary>
+    const string From = "پیمانکار";
+
+    /// <summary>The contractor who works here, "" in the office.</summary>
+    public static string Own(Lookups lookups) => lookups.Office || lookups.Contractors is not [var own] ? "" : own;
+
+    /// <summary>Everything in these reports for Excel; ReadDays reads the same sheets back. Rows are those of the list of days, when there is one. Each line has its date, so that many days can be filtered in one sheet.</summary>
+    public static Tab[] DayTabs(List<DailyReport> reports, Lookups lookups, IEnumerable<string[]>? rows = null)
+    {
+        var ((job, machine), own) = (Names(lookups), Own(lookups));
+        // Without a name the office could not tell whose rows these are.
+        if (!lookups.Office && own == "") throw new StoreException("این رایانه هنوز نام پیمانکار را نمی‌داند. از دفتر فایل ورود بگیرید و برنامه را با آن باز کنید؛ نام پیمانکار و فهرست‌ها با آن می‌آید.");
+        string Whose(string name) => name.Trim() == "" ? own : name;
+        Tab Lines<T>(string title, Func<DailyReport, IEnumerable<T>> lines, (string, int)[] columns, Func<T, object[]> cells) =>
+            new(title, [("شماره گزارش", 13), ("تاریخ", 11), .. columns], reports.SelectMany(r => lines(r).Select(l => (object[])[r.ReportNo, Shamsi.Short(r.ReportDate), .. cells(l)])).ToList());
+        return
+        [
+            new("گزارش‌ها", own == "" ? DayColumns : [.. DayColumns, (From, 16)], Excel.Cells((rows ?? reports.Select(r => DayRow(r, ""))).Select(r => own == "" ? r : [.. r, own]))),
+            Lines("فعالیت‌ها", r => r.Narratives, [("وضعیت", 9), ("واحد", 10), ("فعالیت", 16), ("شرح", 36), ("تگ", 10), ("المان", 11), ("محور", 8), ("مقدار", 9), ("یکا", 10), ("پیمانکار جزء", 16)],
+                n => [n.Caption, n.Unit, n.Activity, n.Description, n.Tag, n.Eleman, n.Axis, n.Qty, n.Uom, Whose(n.SubContractor)]),
+            Lines("نیروی انسانی", r => r.ManPower.Where(m => m.Present() + m.Resting() > 0), [("عنوان شغلی", 20), ("بومی روز", 9), ("بومی شب", 9), ("بومی استراحت", 10), ("غیربومی روز", 10), ("غیربومی شب", 10), ("غیربومی استراحت", 12), ("حاضر", 8), ("پیمانکار", 16)],
+                m => [job(m.JobId), .. new[] { m.LocalDay, m.LocalNight, m.LocalRest, m.NonLocalDay, m.NonLocalNight, m.NonLocalRest, m.Present() }.Select(n => (object)(decimal)n), Whose(m.SubContractor)]),
+            Lines("ماشین‌آلات", r => r.Machinery.Where(m => m.DayQty + m.NightQty + m.IdleQty + m.RepairQty > 0), [("ماشین‌آلات", 22), ("فعال روز", 9), ("فعال شب", 9), ("آماده به کار", 10), ("در تعمیر", 9), ("پیمانکار", 16)],
+                m => [machine(m.MachinId), .. new[] { m.DayQty, m.NightQty, m.IdleQty, m.RepairQty }.Select(n => (object)(decimal)n), Whose(m.SubContractor)]),
+            Lines("یادداشت‌ها", r => new[] { r.Comments }.Where(c => c is not { Client: "", Contractor: "", Hse: "" }), [("مسائل کارفرما", 40), ("مسائل پیمانکار", 40), ("ایمنی (HSE)", 40)], c => [c.Client, c.Contractor, c.Hse]),
+        ];
+    }
+
+    /// <summary>Daily reports from an Excel file with the sheets that DayTabs makes. A wrong cell makes its day invalid in the preview; a line that belongs to no day refuses the file, so nothing gets lost unseen.</summary>
+    public static ExchangeFile ReadDays(byte[] data, DateTime createdUtc, Lookups lookups)
+    {
+        var (sheets, errors) = (Excel.Read(data).ToDictionary(s => Shamsi.Key(s.Key.Trim()), s => s.Value), new List<string>());
+        Dictionary<string, int> Ids(Dictionary<int, string> labels) => labels.ToDictionary(l => Shamsi.Key(l.Value), l => l.Key);
+        var (jobs, machines) = (Ids(Labels(lookups.JobTitles.Select(j => (j.Id, j.Name)))), Ids(Labels(lookups.Machines.Select(m => (m.Id, m.Name)))));
+        // Old lines can have a code that is in no list; DayTabs writes the bare code for these.
+        static bool Find(Dictionary<string, int> ids, string name, out int id) => ids.TryGetValue(Shamsi.Key(name.Trim()), out id) || Shamsi.Key(name.Trim()) is ['ک', 'د', ' ', .. var code] && int.TryParse(code, NumberStyles.None, CultureInfo.InvariantCulture, out id);
+        var (reports, unread, owners) = (new Dictionary<DateOnly, DailyReport>(), new Dictionary<DateOnly, List<string>>(), new HashSet<string>());
+        string[] people = ["بومی روز", "بومی شب", "بومی استراحت", "غیربومی روز", "غیربومی شب", "غیربومی استراحت"], machinery = ["فعال روز", "فعال شب", "آماده به کار", "در تعمیر"];
+
+        void Each(string sheet, string[] needed, Action<Func<string, string>, Func<string, int>, DateOnly, Action<string>> take)
+        {
+            // Without its sheet a kind of line would look deleted.
+            if (!sheets.TryGetValue(Shamsi.Key(sheet), out var rows) || rows.Count == 0) throw new StoreException($"برگه «{sheet}» در این فایل نیست. از یک گزارش خروجی اکسل بگیرید و همان را پر کنید.");
+            var heads = rows[0].Cells.Select(h => Shamsi.Key(h.Trim())).ToList();
+            if (needed.Prepend("تاریخ").FirstOrDefault(n => !heads.Contains(Shamsi.Key(n))) is { } missing) throw new StoreException($"ستون «{missing}» در برگه «{sheet}» نیست.");
+            foreach (var (no, cells) in rows.Skip(1))
+            {
+                var dated = Shamsi.TryParse(Of("تاریخ"), out var date);
+                void Wrong(string what)
+                {
+                    if (dated && reports.ContainsKey(date) && !unread.ContainsKey(date)) unread[date] = [];
+                    (dated && unread.TryGetValue(date, out var day) ? day : errors).Add($"«{sheet}» {Shamsi.Digits($"ردیف {no}")}: {what}");
+                }
+                // Windows and the old program end a line with both characters, Excel with one.
+                string Of(string head) => heads.IndexOf(Shamsi.Key(head)) is >= 0 and var i && i < cells.Length ? cells[i].ReplaceLineEndings("\r\n") : "";
+                int Count(string head)
+                {
+                    if (Of(head).Trim() is not { Length: > 0 } text) return 0;
+                    if (int.TryParse(Shamsi.Latin(text), NumberStyles.None, CultureInfo.InvariantCulture, out var n)) return n;
+                    Wrong($"«{text}» در «{head}» عدد درستی نیست.");
+                    return 0;
+                }
+                if (dated)
+                {
+                    take(Of, Count, date, Wrong);
+                    // A formula that failed is stored as this text.
+                    if (cells.FirstOrDefault(c => c is "#N/A" or "#REF!" or "#VALUE!" or "#NAME?" or "#DIV/0!" or "#NUM!" or "#NULL!") is { } failed) Wrong($"یک خانه خطای فرمول «{failed}» دارد.");
+                }
+                else Wrong($"تاریخ «{Of("تاریخ")}» درست نیست؛ به شکل ۱۴۰۵/۱۰/۰۱ بنویسید.");
+            }
+        }
+        DailyReport? Day(DateOnly date, Action<string> wrong)
+        {
+            if (reports.TryGetValue(date, out var report)) return report;
+            wrong($"{Shamsi.Short(date)} در برگه «گزارش‌ها» نیست.");
+            return null;
+        }
+
+        Each("گزارش‌ها", ["شماره گزارش", "وضعیت هوا", "شیفت", "کمینه دما", "بیشینه دما"], (of, _, date, wrong) =>
+        {
+            int? Degrees(string head)
+            {
+                if (of(head).Trim() == "") return null;
+                if (int.TryParse(Shamsi.Latin(of(head)), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)) return n;
+                wrong($"«{of(head)}» در «{head}» عدد درستی نیست.");
+                return null;
+            }
+            var report = new DailyReport { ReportDate = date, ReportNo = of("شماره گزارش").Trim() };
+            if (!reports.TryAdd(date, report)) wrong($"{Shamsi.Short(date)} دو بار آمده است.");
+            if (of(From).Trim() is { Length: > 0 } owner) owners.Add(owner);
+            report.Weather = new() { SiteStatus = of("وضعیت هوا"), WorkShift = of("شیفت"), TempMin = Degrees("کمینه دما"), TempMax = Degrees("بیشینه دما") };
+        });
+        Each("فعالیت‌ها", ["وضعیت", "واحد", "فعالیت", "شرح", "تگ", "المان", "محور", "مقدار", "یکا", "پیمانکار جزء"], (of, _, date, wrong) =>
+        {
+            var qty = 0m;
+            if (of("مقدار").Trim() != "" && !decimal.TryParse(Shamsi.Latin(of("مقدار")), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out qty)) wrong($"«{of("مقدار")}» در «مقدار» عدد درستی نیست.");
+            Day(date, wrong)?.Narratives.Add(new() { Caption = of("وضعیت"), Unit = of("واحد"), Activity = of("فعالیت"), Description = of("شرح"), Tag = of("تگ"), Eleman = of("المان"), Axis = of("محور"), Qty = qty, Uom = of("یکا"), SubContractor = of("پیمانکار جزء") });
+        });
+        Each("نیروی انسانی", ["عنوان شغلی", .. people, "پیمانکار"], (of, count, date, wrong) =>
+        {
+            if (!Find(jobs, of("عنوان شغلی"), out var id)) wrong($"عنوان شغلی «{of("عنوان شغلی")}» در فهرست برنامه نیست.");
+            if (people.All(p => of(p).Trim() == "")) wrong("هیچ تعدادی ندارد.");
+            Day(date, wrong)?.ManPower.Add(new() { JobId = id, LocalDay = count("بومی روز"), LocalNight = count("بومی شب"), LocalRest = count("بومی استراحت"), NonLocalDay = count("غیربومی روز"), NonLocalNight = count("غیربومی شب"), NonLocalRest = count("غیربومی استراحت"), SubContractor = of("پیمانکار") });
+        });
+        Each("ماشین‌آلات", ["ماشین‌آلات", .. machinery, "پیمانکار"], (of, count, date, wrong) =>
+        {
+            if (!Find(machines, of("ماشین‌آلات"), out var id)) wrong($"«{of("ماشین‌آلات")}» در فهرست ماشین‌آلات برنامه نیست.");
+            if (machinery.All(m => of(m).Trim() == "")) wrong("هیچ تعدادی ندارد.");
+            Day(date, wrong)?.Machinery.Add(new() { MachinId = id, DayQty = count("فعال روز"), NightQty = count("فعال شب"), IdleQty = count("آماده به کار"), RepairQty = count("در تعمیر"), SubContractor = of("پیمانکار") });
+        });
+        Each("یادداشت‌ها", ["مسائل کارفرما", "مسائل پیمانکار", "ایمنی (HSE)"], (of, _, date, wrong) =>
+        {
+            if (Day(date, wrong) is { } report) report.Comments = new() { Client = of("مسائل کارفرما"), Contractor = of("مسائل پیمانکار"), Hse = of("ایمنی (HSE)") };
+        });
+
+        if (errors.Count > 0) throw new StoreException("این فایل وارد نشد. این موارد را در اکسل درست کنید:\n" + string.Join("\n", errors.Take(8)) + (errors.Count > 8 ? Shamsi.Digits($"\nو {errors.Count - 8} مورد دیگر.") : ""));
+        if (reports.Count == 0) throw new StoreException("این فایل گزارشی ندارد.");
+        var (from, to) = (reports.Keys.Min(), reports.Keys.Max());
+        if (to.DayNumber - from.DayNumber >= MaxDays) throw new StoreException(Shamsi.Digits($"بازه نباید بیشتر از {MaxDays} روز باشد."));
+        if (owners.Count > 1) throw new StoreException($"این فایل بیش از یک پیمانکار دارد: {string.Join("، ", owners)}. فایل هر پیمانکار را جدا وارد کنید.");
+        var (own, contractor) = (Own(lookups), owners.FirstOrDefault(""));
+        if (own != "" && contractor != "" && own != contractor) throw new StoreException($"این فایل مال «{contractor}» است و با نام «{own}» وارد نمی‌شود.");
+        return new(own != "" ? own : contractor, from, to, createdUtc, lookups, [.. reports.Values]) 
+        {
+            Excel = true, Unread = unread.ToDictionary(u => u.Key, u => u.Value.Count > 5 ? [.. u.Value.Take(5), Shamsi.Digits($"و {u.Value.Count - 5} مورد دیگر.")] : u.Value),
+        };
     }
 
     static async Task<Sheet> Activities(IReportStore store, Ask ask)

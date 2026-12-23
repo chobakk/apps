@@ -6,15 +6,19 @@ namespace ContractorApp.Core;
 /// <summary>What one person or team may do. A part of the app that is not named is hidden; 1 is only looking, 2 is entering data. No rights at all (null) means everything.</summary>
 public static class Access
 {
-    public const string Daily = "گزارش روزانه", Printouts = "گزارش‌ها و چاپ";
+    public const string Daily = "گزارش روزانه", Archive = "بانک گزارش روزانه", Printouts = "گزارش‌ها و چاپ";
     /// <summary>What the administrator types, and the SQL Server login behind it. The names differ so that an "admin" of the old system or of the server is left alone.</summary>
     public const string Admin = "admin", AdminLogin = "app_admin";
     public const string SignIn = "ورود";
 
     public static readonly string[] Levels = ["پنهان", "فقط دیدن", "ورود داده"];
-    public static readonly string[] Parts = [Daily, .. Registers.All.Select(r => r.Module).Distinct(), Printouts];
+    public static readonly string[] Parts = [Daily, Archive, .. Registers.All.Select(r => r.Module).Distinct(), Printouts];
 
-    public static int Level(Dictionary<string, int>? rights, string part) => rights == null ? 2 : rights.GetValueOrDefault(part);
+    /// <summary>Rights given before the archive existed do not name it; it shows what the daily report shows, so that right counts for both.</summary>
+    public static int Level(Dictionary<string, int>? rights, string part) => rights == null ? 2 : rights.TryGetValue(part, out var level) ? level : part == Archive ? Level(rights, Daily) : 0;
+
+    /// <summary>Daily reports are read on two pages.</summary>
+    public static bool ReadsDaily(Dictionary<string, int>? rights) => Level(rights, Daily) > 0 || Level(rights, Archive) > 0;
 
     /// <summary>Exchange files carry the daily report and all open lists, so they need the right to all of these.</summary>
     public static bool Files(Dictionary<string, int>? rights, int level) => Registers.All.Where(r => r.Open).Select(r => r.Module).Append(Daily).All(part => Level(rights, part) >= level);
@@ -127,7 +131,7 @@ public partial class OldSystem
         await Exec(c, string.Join("\n", Owned.Select(o =>
         {
             var level = Access.Level(rights, o.Part);
-            var denied = level == 2 ? "" : level == 1 || Read(o.Table) ? "INSERT, UPDATE, DELETE" : "SELECT, INSERT, UPDATE, DELETE";
+            var denied = level == 2 ? "" : level == 1 || Read(o.Table) || o.Part == Access.Daily && Access.ReadsDaily(rights) ? "INSERT, UPDATE, DELETE" : "SELECT, INSERT, UPDATE, DELETE";
             return $"REVOKE SELECT, INSERT, UPDATE, DELETE ON dbo.{o.Table} FROM {Name(id)};" + (denied == "" ? "" : $" DENY {denied} ON dbo.{o.Table} TO {Name(id)};");
         })));
     }

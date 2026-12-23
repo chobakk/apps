@@ -1,15 +1,8 @@
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.SqlClient;
 
 namespace ContractorApp.Core;
-
-/// <summary>A store whose user signed in with a password of their own.</summary>
-public interface IAccount
-{
-    Task ChangePassword(string oldPassword, string newPassword);
-}
-
-public record PasswordChange(string Old, string New);
 
 public static class Passwords
 {
@@ -26,7 +19,16 @@ public static class Passwords
     /// What SQL Server gets as the administrator's password. The app is public and holds the hash of the first one, and SQL Server hashes fast,
     /// so this slow step in between is what makes guessing expensive. admin-hash.py does the same.
     /// </summary>
-    public static string Stretch(string password) => Convert.ToHexString(Rfc2898DeriveBytes.Pbkdf2(password, "ContractorApp administrator"u8, 1_000_000, HashAlgorithmName.SHA256, 32));
+    public static string Stretch(string password) => Convert.ToHexString(Slow(password, "ContractorApp administrator"u8));
+
+    public static byte[] Slow(string password, ReadOnlySpan<byte> salt) => Rfc2898DeriveBytes.Pbkdf2(password, salt, 1_000_000, HashAlgorithmName.SHA256, 32);
+
+    /// <summary>Checks the administrator's first password without a server. The hash is in the form of SQL Server: version, 4 bytes of salt, SHA-512.</summary>
+    public static bool IsAdmin(string password, string hash)
+    {
+        var raw = Convert.FromHexString(hash[2..]);
+        return CryptographicOperations.FixedTimeEquals(SHA512.HashData([.. Encoding.Unicode.GetBytes(Stretch(password)), .. raw[2..6]]), raw[6..]);
+    }
 
     /// <summary>The connection string holds the user and the old password.</summary>
     public static async Task Change(string connectionString, string newPassword)
