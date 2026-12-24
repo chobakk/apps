@@ -36,6 +36,8 @@ class MainForm : Form
     string _module = Home, _place = "";
     /// <summary>The tab of the menu in use; null on a page the menu does not lead to.</summary>
     MenuTab? _menu;
+    /// <summary>Tabs that a button of the menu has brought up, as Planning does.</summary>
+    readonly HashSet<MenuTab> _extra = [];
     /// <summary>The pages made so far, by module. One is in sight, the others wait hidden.</summary>
     readonly Dictionary<string, Control> _pages = [];
     RegisterPage? _page => _pages.GetValueOrDefault(_module) as RegisterPage;
@@ -73,7 +75,8 @@ class MainForm : Form
         var none = _lookups;
         await Busy(LoadLookups);
         if (ReferenceEquals(_lookups, none)) _module = Daily;
-        else _menu = OldMenu.For(_lookups).FirstOrDefault();
+        // The old program opened on its last tab.
+        else _menu = OldMenu.For(_lookups).LastOrDefault();
         ShowBar();
         ShowPage();
         if (_module == Daily) await Open(_today);
@@ -584,7 +587,7 @@ class MainForm : Form
     {
         var bar = Ruled(new Panel { Dock = DockStyle.Top, Height = S(57) + 1, BackColor = Nav, Padding = new Padding(S(12), S(8), S(16), S(8)), RightToLeft = RightToLeft.No }, DockStyle.Bottom);
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = false };
-        foreach (var menu in OldMenu.For(_lookups))
+        foreach (var menu in OldMenu.For(_lookups, _extra))
         {
             var tab = new TabButton(menu.Title) { Checked = menu == _menu };
             tab.CheckedChanged += (_, _) => { if (tab.Checked) BeginInvoke(() => OpenMenu(menu)); };
@@ -624,6 +627,12 @@ class MainForm : Form
     void Go(MenuEntry item)
     {
         if (item.Does == MenuDoes.People) OpenAccess();
+        else if (item.Does == MenuDoes.Tab)
+        {
+            var menu = OldMenu.Target(item);
+            _extra.Add(menu);
+            Switch(Home, () => { _menu = menu; ShowBar(); });
+        }
         else if (item.Part == Daily) Switch(Daily, () => _tab = int.Parse(item.Place));
         else Switch(item.Part, () => _place = item.Place);
     }

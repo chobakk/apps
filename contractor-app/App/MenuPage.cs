@@ -72,7 +72,7 @@ class MenuPage : Panel
                 return new Field(_number);
             case MenuKind.Clear:
                 var clear = new ActionButton("\u21BB", sign: Again) { AccessibleName = "پاک کردن گزینه‌ها" };
-                clear.Click += (_, _) => (_filter.Text, _tick.Checked, _from.Text, _to.Text) = ("", false, Shamsi.Short(today.AddDays(-29)), Shamsi.Short(today));
+                clear.Click += (_, _) => (_filter.Text, _tick.Checked) = ("", false);
                 return clear;
             default:
                 var button = new ActionButton(item.Text, item.Does is MenuDoes.Print or MenuDoes.Day && item.Place == OldMenu.All ? Look.Primary : Look.Plain)
@@ -81,7 +81,7 @@ class MenuPage : Panel
                 };
                 button.Click += async (_, _) =>
                 {
-                    if (item.Does is MenuDoes.Page or MenuDoes.People) _go(item);
+                    if (item.Does is MenuDoes.Page or MenuDoes.Tab or MenuDoes.People) _go(item);
                     else await Report(item);
                 };
                 return button;

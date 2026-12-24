@@ -1,12 +1,12 @@
 namespace ContractorApp.Core;
 
 public enum MenuKind { Button, Label, Text, From, To, Tick, Filter, Number, Clear }
-/// <summary>Page goes to a place in the app, Day prints a part of the chosen daily report, Print and Excel make the list of the chosen period.</summary>
-public enum MenuDoes { Nothing, Page, People, Day, Print, Excel }
+/// <summary>Page goes to a place in the app, Tab brings up another tab of the menu, Day prints a part of the chosen daily report, Print and Excel make the list of the chosen period.</summary>
+public enum MenuDoes { Nothing, Page, Tab, People, Day, Print, Excel }
 
 /// <summary>
 /// One thing on a tab of the main menu, at its place in the window of the old program in pixels.
-/// Part is the part of the app it needs, as in Access. Place is a list, a tab of the daily report by its number, or what to print.
+/// Part is the part of the app it needs, as in Access. Place is a list, a tab of the daily report by its number, a tab of the menu, or what to print.
 /// </summary>
 public record MenuEntry(string Text, int X, int Y, int Width, MenuDoes Does = MenuDoes.Nothing, string Part = "", string Place = "", MenuKind Kind = MenuKind.Button);
 
@@ -21,6 +21,7 @@ public static class OldMenu
 
     static MenuEntry Go(string text, int x, int y, int width, string part, string place) => new(text, x, y, width, MenuDoes.Page, part, place);
     static MenuEntry Print(string text, int x, int y, int width, string place, string part = Access.Daily) => new(text, x, y, width, MenuDoes.Day, part, place);
+    static MenuEntry Jump(string tab, int y) => new(tab, 20, y, 192, MenuDoes.Tab, Place: tab);
     static MenuEntry Of(MenuKind kind, int x, int y, int width, string text = "") => new(text, x, y, width, Kind: kind);
 
     public static readonly MenuTab[] Tabs =
@@ -39,7 +40,7 @@ public static class OldMenu
             Go("Joint Details", 513, 3, 96, Piping, "Tbl_Joint"), new("TP Status", 613, 3, 96), new("Reporting", 713, 3, 96)),
         new("Planning", "Planning",
             Go("Report Comment", 20, 21, 192, Access.Daily, Notes), Go("Narrative", 20, 53, 192, Access.Daily, Activities), Go("General Information & HSE", 20, 85, 192, Access.Daily, Notes),
-            Go("Machinery", 20, 117, 192, Access.Daily, Machines), Go("Warehouse", 20, 149, 192, Store, "Tbl_WareHouseInput"), Go("Manpower", 20, 181, 192, Access.Daily, People),
+            Jump("Machinery", 117), Jump("Warehouse", 149), Jump("Manpower", 181),
             Of(MenuKind.Label, 280, 9, 242, "Daily Report No."), Of(MenuKind.Number, 280, 33, 244, "Daily Report No."), Of(MenuKind.Label, 532, 9, 130, "Report Print Preview"), Print("Print Preview", 528, 33, 124, All),
             Print("General", 280, 69, 120, Notes), Print("Narrative", 404, 69, 120, Activities), Print("Manpower", 280, 97, 120, People), Print("Machinery", 404, 97, 120, Machines),
             Print("Material", 280, 125, 120, Materials, Store), new("PMS", 404, 125, 120)),
@@ -57,11 +58,14 @@ public static class OldMenu
         new("Manpower", "HumanResource", Go("گزارش روزانه نیروی انسانی", 18, 21, 158, Access.Daily, People)),
         // The backup button named a database that the company does not have, so it never made one.
         new("Setting", Everything, Of(MenuKind.Label, 17, 0, 33, "Path:"), Of(MenuKind.Text, 53, 0, 336, "Path"), new("Browse", 393, 0, 96), new("Backup", 493, 0, 96)),
-        new("Index", "", Go("Index", 20, 13, 158, Documents, "Tbl_DCC")),
+        new("IndexDCC", "", Go("Index", 20, 13, 158, Documents, "Tbl_DCC")),
     ];
 
     /// <summary>The list behind Print and Excel, and behind the materials of one day.</summary>
     public static ReportKind Report(string place) => place == Materials ? Reports.All[2] : Reports.All[1];
+
+    /// <summary>The tab a button of the menu brings up.</summary>
+    public static MenuTab Target(MenuEntry item) => Tabs.Single(t => t.Title == item.Place);
 
     static bool Sees(string department, MenuTab tab) => new[] { "", department }.Contains(tab.Department, StringComparer.OrdinalIgnoreCase) || department.Equals(Everything, StringComparison.OrdinalIgnoreCase);
 
@@ -70,6 +74,7 @@ public static class OldMenu
     {
         if (lookups.Rights != null || lookups.Department == "" || lookups.Department.Equals(Everything, StringComparison.OrdinalIgnoreCase)) return lookups;
         var tabs = Tabs.Where(t => Sees(lookups.Department, t)).ToList();
+        tabs.AddRange(tabs.SelectMany(t => t.Items).Where(i => i.Does == MenuDoes.Tab).Select(Target).ToList());
         var items = tabs.Where(t => t.Department != "").SelectMany(t => t.Items).Where(i => i.Part != "").ToList();
         var rights = items.Select(i => i.Part).Distinct().ToDictionary(p => p, _ => 2);
         foreach (var part in tabs.SelectMany(t => t.Items).Select(i => i.Part).Where(p => p != "")) rights.TryAdd(part, 1);
@@ -80,12 +85,13 @@ public static class OldMenu
     {
         MenuDoes.Nothing => false,
         MenuDoes.People => lookups.Office,
+        MenuDoes.Tab => Target(item).Items.Any(i => May(lookups, i)),
         _ when Access.Level(lookups.Rights, item.Part) == 0 => false,
         // Sums over everybody, and lists without rows of a contractor.
         _ when item.Place == Materials => lookups.Office,
         _ => lookups.Office || Registers.All.FirstOrDefault(r => r.Name == item.Place)?.Open != false,
     };
 
-    /// <summary>The tabs of the department. Without one, as for contractors, those that hold something for this person; the server's administrator has them all.</summary>
-    public static IEnumerable<MenuTab> For(Lookups lookups) => Tabs.Where(t => lookups.Department != "" ? Sees(lookups.Department, t) : lookups is { Office: true, Rights: null } || t.Items.Any(i => May(lookups, i)));
+    /// <summary>The tabs of the department. Without one, as for contractors, those that hold something for this person; the server's administrator has them all. Opened are those a button has brought up.</summary>
+    public static IEnumerable<MenuTab> For(Lookups lookups, params IEnumerable<MenuTab> opened) => Tabs.Where(t => opened.Contains(t) || (lookups.Department != "" ? Sees(lookups.Department, t) : lookups is { Office: true, Rights: null } || t.Items.Any(i => May(lookups, i))));
 }

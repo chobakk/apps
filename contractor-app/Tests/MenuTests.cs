@@ -12,15 +12,15 @@ public class MenuTests
     [InlineData("WareHouse", "Warehouse")]
     [InlineData("Machinery", "Machinery")]
     [InlineData("HumanResource", "Manpower")]
-    public void A_department_sees_its_own_tab_and_the_index(string department, string tab) => Assert.Equal([tab, "Index"], Tabs(Office with { Department = department }));
+    public void A_department_sees_its_own_tab_and_the_index(string department, string tab) => Assert.Equal([tab, "IndexDCC"], Tabs(Office with { Department = department }));
 
     [Fact]
     public void Administration_sees_all_and_an_unknown_department_only_the_index()
     {
-        string[] all = ["Admin", "CivilTO", "CivilQC", "PipingTO", "PipingQC", "Planning", "DCC", "Warehouse", "Machinery", "Manpower", "Setting", "Index"];
+        string[] all = ["Admin", "CivilTO", "CivilQC", "PipingTO", "PipingQC", "Planning", "DCC", "Warehouse", "Machinery", "Manpower", "Setting", "IndexDCC"];
         Assert.Equal(all, Tabs(Office with { Department = "Administration" }));
         Assert.Equal(all, Tabs(Office));
-        Assert.Equal(["Index"], Tabs(Office with { Department = "SoftWareDeveloper" }));
+        Assert.Equal(["IndexDCC"], Tabs(Office with { Department = "SoftWareDeveloper" }));
     }
 
     [Fact]
@@ -34,8 +34,18 @@ public class MenuTests
         // Rights from the access manager win.
         var given = Office with { Department = "WareHouse", Rights = new() { [Access.Daily] = 2 } };
         Assert.Same(given, OldMenu.Limit(given));
-        Assert.Equal(["Warehouse", "Index"], Tabs(given));
+        Assert.Equal(["Warehouse", "IndexDCC"], Tabs(given));
         Assert.All(OldMenu.Tabs.Single(t => t.Title == "Warehouse").Items, i => Assert.False(OldMenu.May(given, i)));
+    }
+
+    [Fact]
+    public void Planning_brings_up_three_more_tabs_and_may_use_them()
+    {
+        var planning = OldMenu.Limit(Office with { Department = "Planning" });
+        var opened = OldMenu.Tabs.Single(t => t.Title == "Planning").Items.Where(i => i.Does == MenuDoes.Tab).Select(OldMenu.Target).ToList();
+        Assert.Equal(["Planning", "Warehouse", "Machinery", "Manpower", "IndexDCC"], OldMenu.For(planning, opened).Select(t => t.Title));
+        Assert.All(opened.SelectMany(t => t.Items).Where(i => i.Does != MenuDoes.Nothing), i => Assert.True(OldMenu.May(planning, i)));
+        Assert.True(planning.Has("Tbl_Kala"));
     }
 
     [Fact]
