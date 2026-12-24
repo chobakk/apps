@@ -35,7 +35,7 @@ class ReportsPage : Panel, IShortcuts
     /// <summary>With open, which shows a day on the page of the daily report, this is the archive of these reports.</summary>
     public ReportsPage(IReportStore store, Lookups lookups, Action<DateOnly>? open = null, string search = "")
     {
-        var kinds = open != null ? [Reports.Archive] : Reports.All.Where(k => lookups.Office || !k.OfficeOnly).ToArray();
+        var kinds = open != null ? [Reports.Archive] : Reports.All.Where(k => (lookups.Office || !k.OfficeOnly) && (lookups.Places == null || !k.Invoice)).ToArray();
         (_lookups, _open) = (lookups, open);
         (_store, _kind, Dock, Padding) = (store, kinds[0], DockStyle.Fill, new Padding(S(24), S(14), S(24), S(20)));
         var today = DateOnly.FromDateTime(DateTime.Today);

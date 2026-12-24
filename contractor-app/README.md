@@ -36,6 +36,10 @@ The office sees everything, unless the access manager says otherwise. A contract
 - A row belongs to the contractor named in it (`Owner` in `Registers.cs`). Tables of the old system without such a column get it from `App_Owner`. Rows brought over from the old system without a name stay with the office until someone there fills in the پیمانکار column.
 - On a day shared by several contractors, the first report sets the report number and weather and only the office changes them later. Notes are for the office only.
 
+## Main menu
+
+`Core/OldMenu.cs` holds the main menu as the old program had it: tabs, buttons, order and places. A person's tabs come from the department in `Tbl_Users`; this is a limit of the menu, as it was in the old program, and not of the server. Someone with rights in the access manager gets those rights instead. The department can be read once a SQL Server administrator has run the setup or opened the access manager with this version; until then everybody sees all tabs. What the old program did not have is under سایر بخش‌ها.
+
 ## Access manager
 
 مدیریت دسترسی, under the user's name for people signed in through شبکه دفتر, asks for the administrator: user `admin` with their password, or an empty name on a computer whose Windows account is a SQL Server administrator. It holds people, teams and a log of sign-ins and changes. A person has every right, the rights of a team, or rights of their own: each part of the app is hidden, only looked at, or open for entering data.

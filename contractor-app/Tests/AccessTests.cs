@@ -38,6 +38,8 @@ public class AccessTests : OldDatabase
         RowChange empty = new(0, "", [.. Registers.Find(goods).Columns.Select(_ => "")]);
         var store = As(_user);
         Assert.Equal(1, (await store.GetLookups()).Rights![Store]);
+        await Sql(_new, $"UPDATE Tbl_Users SET Department = 'WareHouse ' WHERE UserID = '{_user}'");
+        Assert.Equal("WareHouse", (await store.GetLookups()).Department);
         await store.GetRows(goods, "", 0);
         await store.SaveRows("Tbl_Unit", [new(0, "", ["U2", .. Registers.Find("Tbl_Unit").Columns.Skip(1).Select(_ => "")])]);
         await Assert.ThrowsAsync<StoreException>(() => store.SaveRows(goods, [empty]));

@@ -5,13 +5,13 @@ namespace ContractorApp.Core;
 /// <summary>Complete HTML pages that open the print dialog of the browser. Font is Vazirmatn as base64; without it Tahoma is used.</summary>
 public static class Print
 {
-    /// <summary>Each day starts on a page of its own.</summary>
-    public static string Report(List<DailyReport> reports, Lookups lookups, string? font = null) =>
-        Page(reports.Count == 1 ? Title(reports[0]) : "گزارش روزانه", "portrait", font, string.Concat(reports.Select(r => $"<div class=\"day\">{Day(r, lookups)}</div>")));
+    /// <summary>Each day starts on a page of its own. Part is one of the parts of the menu, or all.</summary>
+    public static string Report(List<DailyReport> reports, Lookups lookups, string? font = null, string part = OldMenu.All) =>
+        Page(reports.Count == 1 ? Title(reports[0]) : "گزارش روزانه", "portrait", font, string.Concat(reports.Select(r => $"<div class=\"day\">{Day(r, lookups, part)}</div>")));
 
     static string Title(DailyReport report) => report.ReportNo == "" ? "گزارش روزانه" : $"گزارش روزانه شماره {report.ReportNo}";
 
-    static string Day(DailyReport report, Lookups lookups)
+    static string Day(DailyReport report, Lookups lookups, string part)
     {
         var weather = report.Weather;
         var jobs = lookups.JobTitles.ToDictionary(j => j.Id);
@@ -20,28 +20,51 @@ public static class Print
         var tools = report.Machinery.FindAll(m => m.DayQty + m.NightQty + m.IdleQty + m.RepairQty > 0);
         var direct = people.FindAll(m => jobs.TryGetValue(m.JobId, out var job) && job.Direct);
 
-        return $"""
-            <h1>{Text(Title(report))}</h1>
-            <table class="facts"><tr>{Fact("تاریخ", Shamsi.Long(report.ReportDate))}{Fact("شماره گزارش", report.ReportNo)}{Fact("شیفت کاری", weather.WorkShift)}{Fact("وضعیت هوا", weather.SiteStatus)}{Fact("کمینه دما", Shamsi.Digits($"{weather.TempMin}"))}{Fact("بیشینه دما", Shamsi.Digits($"{weather.TempMax}"))}</tr></table>
+        var activities = $"""
             <h2>فعالیت‌ها</h2>
             {Grid([("ردیف", 5), ("وضعیت", 8), ("واحد", 9), ("فعالیت", 13), ("شرح", 24), ("تگ", 7), ("المان", 9), ("محور", 6), ("مقدار", 7), ("یکا", 9), ("پیمانکار جزء", 13)],
                 report.Narratives.Select((n, i) => new[] { Number(i + 1), n.Caption, n.Unit, n.Activity, n.Description, n.Tag, n.Eleman, n.Axis, Number(n.Qty), n.Uom, n.SubContractor }))}
-            <div class="pair">
-            <section style="flex:62">
+            """;
+        var staff = $"""
             <h2>نیروی انسانی</h2>
             {Grid([("عنوان شغلی", 26), ("بومی روز", 9), ("بومی شب", 9), ("بومی استراحت", 14), ("غیربومی روز", 14), ("غیربومی شب", 14), ("غیربومی استراحت", 14), ("حاضر", 9)],
                 people.Select(m => People(jobs.TryGetValue(m.JobId, out var job) ? job.Name : Shamsi.Digits($"کد {m.JobId}"), [m])),
                 people.Count == 0 ? [] : [People("جمع مستقیم", direct), People("جمع غیرمستقیم", people.FindAll(m => !direct.Contains(m))), People("جمع", people)])}
-            </section>
-            <section style="flex:38">
+            """;
+        var machinery = $"""
             <h2>ماشین‌آلات</h2>
             {Grid([("شرح", 40), ("فعال روز", 14), ("فعال شب", 14), ("آماده به کار", 16), ("در تعمیر", 16)],
                 tools.Select(m => Machines(machines.TryGetValue(m.MachinId, out var machine) ? machine.Name : Shamsi.Digits($"کد {m.MachinId}"), [m])),
                 tools.Count == 0 ? [] : [Machines("جمع", tools)])}
-            </section>
-            </div>
+            """;
+        var notes = $"""
             <h2>یادداشت‌ها</h2>
             <table class="notes">{Note("مسائل کارفرما", report.Comments.Client)}{Note("مسائل پیمانکار", report.Comments.Contractor)}{Note("ایمنی (HSE)", report.Comments.Hse)}</table>
+            """;
+        var content = part switch
+        {
+            OldMenu.Activities => activities,
+            OldMenu.People => staff,
+            OldMenu.Machines => machinery,
+            OldMenu.Notes => notes,
+            _ => $"""
+                {activities}
+                <div class="pair">
+                <section style="flex:62">
+                {staff}
+                </section>
+                <section style="flex:38">
+                {machinery}
+                </section>
+                </div>
+                {notes}
+                """,
+        };
+
+        return $"""
+            <h1>{Text(Title(report))}</h1>
+            <table class="facts"><tr>{Fact("تاریخ", Shamsi.Long(report.ReportDate))}{Fact("شماره گزارش", report.ReportNo)}{Fact("شیفت کاری", weather.WorkShift)}{Fact("وضعیت هوا", weather.SiteStatus)}{Fact("کمینه دما", Shamsi.Digits($"{weather.TempMin}"))}{Fact("بیشینه دما", Shamsi.Digits($"{weather.TempMax}"))}</tr></table>
+            {content}
             <table class="signs"><tr><td>تهیه‌کننده</td><td>تاییدکننده</td><td>کارفرما</td></tr></table>
             """;
 
