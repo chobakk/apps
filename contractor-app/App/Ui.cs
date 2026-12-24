@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -175,6 +176,16 @@ static class Ui
     [DllImport("user32.dll")]
     static extern bool RedrawWindow(nint window, nint area, nint region, int flags);
 
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(nint window);
+
+    /// <summary>With Cache alone the controls inside do not cut holes in the area.</summary>
+    [DllImport("user32.dll")]
+    static extern nint GetDCEx(nint window, nint clip, int flags);
+
+    [DllImport("user32.dll")]
+    static extern int ReleaseDC(nint window, nint dc);
+
     /// <summary>Off keeps the old picture on the screen while the controls inside are replaced; on paints the new ones in one go.</summary>
     public static void Redraw(Control area, bool on)
     {
@@ -183,7 +194,37 @@ static class Ui
         // A repaint still waiting, as after a return from another window, would clear the area while it stands still.
         if (!on && area.FindForm() is { IsHandleCreated: true } form) RedrawWindow(form.Handle, 0, 0, AllChildrenNow);
         SendMessage(area.Handle, SetRedraw, on ? 1 : 0, 0);
-        if (on) RedrawWindow(area.Handle, 0, 0, InvalidateEraseAllChildrenNow);
+        if (!on) return;
+        // Windows paints the controls one after another, and on a full page the eye sees that. So a finished picture goes on the screen first, and they paint the same over it.
+        if (area.Width > 0 && area.Height > 0 && IsWindowVisible(area.Handle))
+        {
+            using var picture = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb);
+            using (var g = Graphics.FromImage(picture)) Picture(area, g, Point.Empty);
+            const int Cache = 2;
+            var dc = GetDCEx(area.Handle, 0, Cache);
+            using (var screen = Graphics.FromHdc(dc)) screen.DrawImageUnscaled(picture, 0, 0);
+            ReleaseDC(area.Handle, dc);
+        }
+        RedrawWindow(area.Handle, 0, 0, InvalidateEraseAllChildrenNow);
+    }
+
+    /// <summary>Draws a control and those inside it, from the back to the front. DrawToBitmap leaves this order to Windows and draws every level again.</summary>
+    static void Picture(Control control, Graphics g, Point at)
+    {
+        const int Print = 0x317, FrameClientBackground = 0x0E;
+        if (control.Width <= 0 || control.Height <= 0 || !control.IsHandleCreated) return;
+        using (var own = new Bitmap(control.Width, control.Height, PixelFormat.Format32bppRgb))
+        {
+            using (var paper = Graphics.FromImage(own))
+            {
+                var dc = paper.GetHdc();
+                SendMessage(control.Handle, Print, dc, FrameClientBackground);
+                paper.ReleaseHdc(dc);
+            }
+            g.DrawImageUnscaled(own, at);
+        }
+        for (var i = control.Controls.Count - 1; i >= 0; i--)
+            if (control.Controls[i] is { Visible: true } child) Picture(child, g, new Point(at.X + child.Left, at.Y + child.Top));
     }
 
     [DllImport("dwmapi.dll")]
