@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -15,7 +16,7 @@ static class Ui
     public static readonly Icon AppIcon = new(typeof(Ui), "app.ico");
 
     public static bool Dark { get; private set; }
-    /// <summary>Chrome is the background, Page a card on it, Nav the side bar. Rim is the border of what can be clicked, Lip the lower edge of the main button.</summary>
+    /// <summary>Chrome is the background, Page a card on it, Nav the menu bar. Rim is the border of what can be clicked, Lip the lower edge of the main button.</summary>
     public static Color Chrome, Page, Head, Line, Edge, Ink, Mute, Accent, OnAccent, Strong, Pick, Hover, Bad, BadPage, Good, GoodPage, Warm, WarmPage, Cool, CoolPage, Nav, NavHigh, NavInk, NavMute, Rim, Lip;
     public static Font Small = null!, Body = null!, Bold = null!, Heading = null!, Title = null!, Figure = null!, Icons = null!, BigIcons = null!;
 
@@ -94,10 +95,10 @@ static class Ui
         ["رفتن به امروز"] = '\uE2B7', ["چاپ"] = '\uE141', ["خروجی فایل"] = '\uE32A', ["ساخت فایل"] = '\uE32A', ["ورود فایل"] = '\uE318', ["انتخاب فایل"] = '\uE247', ["خروجی اکسل"] = '\uE326', ["ورود از اکسل"] = '\uE326',
         ["لغو تغییرات"] = '\uE2A1', ["ذخیره گزارش"] = '\uE14D', ["ذخیره"] = '\uE14D', ["ارسال گزارش"] = '\uE152', ["افزودن ردیف"] = '\uE13D', ["حذف ردیف"] = '\uE18E', ["حذف"] = '\uE18E', ["ویرایش"] = '\uE1F9', ["سربرگ"] = '\uE1F9',
         ["جدیدتر"] = '\uE06F', ["قبل"] = '\uE06F', ["\u203A"] = '\uE06F', ["قدیمی‌تر"] = '\uE06E', ["بعد"] = '\uE06E', ["\u2039"] = '\uE06E', ["\u2212"] = '\uE11C', ["+"] = '\uE13D',
-        ["نمایش"] = '\uE0BA', ["پیش‌نمایش"] = '\uE0BA', ["مشاهده با داده نمونه"] = '\uE0BA', ["باز کردن گزارش"] = '\uE0BA', ["جستجو"] = '\uE151', ["فهرست"] = '\uE106', ["آزمایش اتصال"] = '\uE45C', ["راه‌اندازی پایگاه داده"] = '\uE0AD', ["ورود"] = '\uE10D',
+        ["Print Preview"] = '\uE141', ["Print Preveiw"] = '\uE141', ["Excel"] = '\uE326', ["نمایش"] = '\uE0BA', ["پیش‌نمایش"] = '\uE0BA', ["مشاهده با داده نمونه"] = '\uE0BA', ["باز کردن گزارش"] = '\uE0BA', ["جستجو"] = '\uE151', ["فهرست"] = '\uE106', ["آزمایش اتصال"] = '\uE45C', ["راه‌اندازی پایگاه داده"] = '\uE0AD', ["ورود"] = '\uE10D',
         ["افزودن فرد"] = '\uE1A2', ["تیم تازه"] = '\uE1A4', ["ساخت رمز"] = '\uE4A3', ["بارگذاری دوباره"] = '\uE145', ["بررسی به‌روزرسانی"] = '\uE145', ["انتخاب"] = '\uE06C', ["اعمال"] = '\uE06C',
     };
-    public const char Trash = '\uE18E', Calendar = '\uE2B9', People = '\uE1A4', Truck = '\uE194', Hammer = '\uE0EC', Done = '\uE07C', Empty = '\uE0F7', Find = '\uE0CB', Locked = '\uE10B';
+    public const char Again = '\uE145', Trash = '\uE18E', Calendar = '\uE2B9', People = '\uE1A4', Truck = '\uE194', Hammer = '\uE0EC', Done = '\uE07C', Empty = '\uE0F7', Find = '\uE0CB', Locked = '\uE10B';
 
     /// <summary>Zero for a caption without a sign.</summary>
     public static char Sign(string caption) => SignOf.GetValueOrDefault(caption);
@@ -120,32 +121,18 @@ static class Ui
         Text(g, text, Body, new Rectangle(r.X, circle.Bottom + S(12), r.Width, S(30)), Mute);
     }) { Dock = DockStyle.Fill, AccessibleName = text };
 
-    /// <summary>The front of a steel shed, drawn along the floor of the area: columns, a roof truss and the bays behind each other.</summary>
-    public static void DrawShed(Graphics g, Rectangle r, Color color)
-    {
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        using var pen = new Pen(color, S(3) / 2f);
-        var (floor, eave, ridge, step) = (r.Bottom - 1, r.Y + r.Height * 0.62f, r.Y + r.Height * 0.2f, r.Width / 8f);
-        float Roof(int i) => ridge + (eave - S(8) - ridge) * Math.Abs(i - 4) / 4f;
-        g.DrawLine(pen, r.X, eave, r.Right, eave);
-        for (var i = 0; i <= 8; i++)
-        {
-            var x = r.X + i * step;
-            g.DrawLine(pen, x, Roof(i), x, i % 4 == 0 && i != 4 ? floor : eave);
-            if (i == 8) break;
-            g.DrawLine(pen, x, Roof(i), x + step, Roof(i + 1));
-            g.DrawLine(pen, i < 4 ? x : x + step, eave, i < 4 ? x + step : x, Roof(i < 4 ? i + 1 : i));
-        }
-    }
+    static readonly Image LightLogo = new Bitmap(typeof(Ui), "logo-light.png"), DarkLogo = new Bitmap(typeof(Ui), "logo-dark.png");
 
-    public static void DrawLogo(Graphics g, Rectangle r)
+    /// <summary>The symbol, with the company name under it when asked, as large as fits in the middle of the area.</summary>
+    public static void DrawLogo(Graphics g, Rectangle r, bool name = false)
     {
-        Box(g, r, Accent, Accent, 20);
-        using var pen = new Pen(OnAccent, r.Width * 0.065f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
-        PointF P(float x, float y) => new(r.X + r.Width * x / 40, r.Y + r.Height * y / 40);
-        g.DrawLines(pen, [P(8, 28), P(20, 12), P(32, 28), P(8, 28)]);
-        g.DrawLine(pen, P(12, 28), P(12, 23));
-        g.DrawLine(pen, P(28, 28), P(28, 23));
+        var image = Dark ? DarkLogo : LightLogo;
+        // The symbol is the upper part of the picture.
+        var (width, height) = (image.Width, name ? image.Height : image.Height * 0.8f);
+        var zoom = Math.Min(r.Width / (float)width, r.Height / height);
+        var (w, h) = (width * zoom, height * zoom);
+        (g.InterpolationMode, g.PixelOffsetMode) = (InterpolationMode.HighQualityBicubic, PixelOffsetMode.HighQuality);
+        g.DrawImage(image, new RectangleF(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2, w, h), new RectangleF(0, 0, width, height), GraphicsUnit.Pixel);
     }
 
     /// <summary>A one-pixel rule along one side of a panel.</summary>
@@ -175,6 +162,16 @@ static class Ui
     [DllImport("user32.dll")]
     static extern bool RedrawWindow(nint window, nint area, nint region, int flags);
 
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(nint window);
+
+    /// <summary>With Cache alone the controls inside do not cut holes in the area.</summary>
+    [DllImport("user32.dll")]
+    static extern nint GetDCEx(nint window, nint clip, int flags);
+
+    [DllImport("user32.dll")]
+    static extern int ReleaseDC(nint window, nint dc);
+
     /// <summary>Off keeps the old picture on the screen while the controls inside are replaced; on paints the new ones in one go.</summary>
     public static void Redraw(Control area, bool on)
     {
@@ -183,7 +180,37 @@ static class Ui
         // A repaint still waiting, as after a return from another window, would clear the area while it stands still.
         if (!on && area.FindForm() is { IsHandleCreated: true } form) RedrawWindow(form.Handle, 0, 0, AllChildrenNow);
         SendMessage(area.Handle, SetRedraw, on ? 1 : 0, 0);
-        if (on) RedrawWindow(area.Handle, 0, 0, InvalidateEraseAllChildrenNow);
+        if (!on) return;
+        // Windows paints the controls one after another, and on a full page the eye sees that. So a finished picture goes on the screen first, and they paint the same over it.
+        if (area.Width > 0 && area.Height > 0 && IsWindowVisible(area.Handle))
+        {
+            using var picture = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb);
+            using (var g = Graphics.FromImage(picture)) Picture(area, g, Point.Empty);
+            const int Cache = 2;
+            var dc = GetDCEx(area.Handle, 0, Cache);
+            using (var screen = Graphics.FromHdc(dc)) screen.DrawImageUnscaled(picture, 0, 0);
+            ReleaseDC(area.Handle, dc);
+        }
+        RedrawWindow(area.Handle, 0, 0, InvalidateEraseAllChildrenNow);
+    }
+
+    /// <summary>Draws a control and those inside it, from the back to the front. DrawToBitmap leaves this order to Windows and draws every level again.</summary>
+    static void Picture(Control control, Graphics g, Point at)
+    {
+        const int Print = 0x317, FrameClientBackground = 0x0E;
+        if (control.Width <= 0 || control.Height <= 0 || !control.IsHandleCreated) return;
+        using (var own = new Bitmap(control.Width, control.Height, PixelFormat.Format32bppRgb))
+        {
+            using (var paper = Graphics.FromImage(own))
+            {
+                var dc = paper.GetHdc();
+                SendMessage(control.Handle, Print, dc, FrameClientBackground);
+                paper.ReleaseHdc(dc);
+            }
+            g.DrawImageUnscaled(own, at);
+        }
+        for (var i = control.Controls.Count - 1; i >= 0; i--)
+            if (control.Controls[i] is { Visible: true } child) Picture(child, g, new Point(at.X + child.Left, at.Y + child.Top));
     }
 
     [DllImport("dwmapi.dll")]
@@ -445,10 +472,10 @@ class TabButton : RadioButton
     }
 }
 
-/// <summary>One entry of the side bar, or of a list of choices on a card.</summary>
+/// <summary>One entry of a list of choices on a card.</summary>
 class NavButton : RadioButton
 {
-    // Asked at every paint: the side bar stays, and a missed leave message would keep a flag set.
+    // Asked at every paint: a missed leave message would keep a flag set.
     bool Hover => ClientRectangle.Contains(PointToClient(MousePosition));
 
     public NavButton(string text)
@@ -468,29 +495,6 @@ class NavButton : RadioButton
         if (Focused && ShowFocusCues) Ui.Focus(e.Graphics, ClientRectangle, fill, Ui.Strong);
         if (sign != 0) Ui.DrawSign(e.Graphics, sign, new Rectangle(Width - Ui.S(38), 0, Ui.S(20), Height), Checked ? Ui.Strong : ink);
         Ui.Text(e.Graphics, Text, Checked ? Ui.Bold : Ui.Body, new Rectangle(Ui.S(4), 0, Width - Ui.S(sign == 0 ? 26 : 52), Height), ink, TextFormatFlags.Right);
-    }
-}
-
-/// <summary>A quiet command on the side bar.</summary>
-class NavLink : Button
-{
-    public NavLink()
-    {
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-        (FlatStyle, Margin) = (FlatStyle.Flat, Padding.Empty);
-        MouseEnter += (_, _) => Invalidate();
-        MouseLeave += (_, _) => Invalidate();
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.Clear(Parent!.BackColor);
-        var over = ClientRectangle.Contains(PointToClient(MousePosition));
-        var fill = over ? Ui.Pick : Parent.BackColor;
-        if (over) Ui.Box(e.Graphics, Size, fill, fill, 14);
-        if (Focused && ShowFocusCues) Ui.Focus(e.Graphics, ClientRectangle, fill, Ui.Strong);
-        Ui.DrawSign(e.Graphics, Ui.Sign(Text), new Rectangle(Width - Ui.S(22), 0, Ui.S(18), Height), over ? Ui.Warm : Ui.NavMute);
-        Ui.Text(e.Graphics, Text, Ui.Body, new Rectangle(Ui.S(4), 0, Width - Ui.S(34), Height), Ui.NavInk, TextFormatFlags.Right);
     }
 }
 

@@ -33,7 +33,6 @@ class Settings
     public Dictionary<string, float[]> Widths { get; set; } = [];
 
     /// <summary>The main window as it was closed.</summary>
-    public string Page { get; set; } = "";
     public bool Maximized { get; set; }
     /// <summary>Left, top, width and height; empty before the first close.</summary>
     public int[] Window { get; set; } = [];

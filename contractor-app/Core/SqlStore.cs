@@ -130,6 +130,8 @@ public class SqlStore(string connectionString, string userName, string? contract
     {
         var rights = await Rights();
         await using var db = await Open();
+        // Readable once a server administrator has run the setup or the access manager of this version.
+        var department = await Command(db, null, "IF HAS_PERMS_BY_NAME('dbo.Tbl_Users', 'OBJECT', 'SELECT', 'Department', 'COLUMN') = 1 SELECT TOP (1) Department FROM dbo.Tbl_Users WHERE UserID COLLATE DATABASE_DEFAULT = @user", ("user", userName)).ExecuteScalarAsync() as string;
         await using var r = await Command(db, null, """
             SELECT JobID, COALESCE(JobTitleFA, JobTitleEN, ''), ISNULL(Department, ''), CAST(IIF(DirectIndirect = 'Direct', 1, 0) AS bit) FROM dbo.Tbl_JobTitle ORDER BY SortDep, SortJob, JobID;
             SELECT ID, COALESCE(MachinFA, MachinEN, ''), ISNULL(Department, '') FROM dbo.Tbl_Machin ORDER BY SortNo, ID;
@@ -145,7 +147,7 @@ public class SqlStore(string connectionString, string userName, string? contract
         await r.NextResultAsync();
         var uoms = await List(r, x => x.GetString(0).Trim());
         await r.NextResultAsync();
-        return new Lookups(jobs, machines, units, uoms) { Rights = rights, Office = _contractor == null, Contractors = _contractor == null ? await List(r, x => x.GetString(0)) : [_contractor] };
+        return new Lookups(jobs, machines, units, uoms) { Rights = rights, Department = department?.Trim() ?? "", Office = _contractor == null, Contractors = _contractor == null ? await List(r, x => x.GetString(0)) : [_contractor] };
     });
 
     public Task<List<DaySummary>> GetDays(DateOnly from, DateOnly to) => Run(async () =>

@@ -6,7 +6,7 @@ namespace ContractorApp.App;
 
 class MainForm : Form
 {
-    const string Daily = Access.Daily, Archive = Access.Archive, Printouts = Access.Printouts;
+    const string Home = "menu", Daily = Access.Daily, Archive = Access.Archive, Printouts = Access.Printouts;
     static readonly string[] Weathers = ["آفتابی", "ابری", "بارانی", "برفی", "باد شدید"];
     static readonly string[] Shifts = ["روز", "شب", "روز و شب", "توقف کار"];
 
@@ -33,11 +33,16 @@ class MainForm : Form
     DayList _list = null!;
     Form _calendar = null!;
     EntryGrid? _grid;
-    string _module = Daily;
+    string _module = Home, _place = "";
+    /// <summary>The tab of the menu in use; null on a page the menu does not lead to.</summary>
+    MenuTab? _menu;
+    /// <summary>Tabs that a button of the menu has brought up, as Planning does.</summary>
+    readonly HashSet<MenuTab> _extra = [];
+    Dictionary<MenuTab, TabButton> _menus = [];
     /// <summary>The pages made so far, by module. One is in sight, the others wait hidden.</summary>
     readonly Dictionary<string, Control> _pages = [];
     RegisterPage? _page => _pages.GetValueOrDefault(_module) as RegisterPage;
-    Control _side = null!, _host = null!;
+    Control _bar = null!, _host = null!;
 
     public bool SignedOut { get; private set; }
     public Task InSight { get; }
@@ -60,27 +65,28 @@ class MainForm : Form
         FormClosed += (_, _) =>
         {
             var normal = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-            (Settings.Current.Window, Settings.Current.Maximized, Settings.Current.Page) = ([normal.X, normal.Y, normal.Width, normal.Height], WindowState == FormWindowState.Maximized, _module);
+            (Settings.Current.Window, Settings.Current.Maximized) = ([normal.X, normal.Y, normal.Width, normal.Height], WindowState == FormWindowState.Maximized);
             Settings.Current.Save();
         };
     }
 
-    /// <summary>Opens the page the user closed the program on, if this user has it, or else the first one they have.</summary>
+    /// <summary>Opens the menu, as the old program does. Without the lists the daily report comes up, which tries again and shows what is wrong.</summary>
     async Task Start()
     {
+        var none = _lookups;
         await Busy(LoadLookups);
-        var page = Modules.Contains(Settings.Current.Page) ? Settings.Current.Page : Modules.FirstOrDefault("");
-        if (page == Daily || _lookups.JobTitles.Count == 0 && page != "")
-        {
-            await Open(_today);
-            return;
-        }
-        Switch(page);
-        ShowSide();
-        await LoadOf(PageOf(_module));
+        if (ReferenceEquals(_lookups, none)) _module = Daily;
+        // The old program opened on its last tab.
+        else _menu = OldMenu.For(_lookups).LastOrDefault();
+        ShowBar();
+        ShowPage();
+        if (_module == Daily) await Open(_today);
+        else _ = Preload();
     }
 
     IEnumerable<string> Modules => Registers.All.Where(r => _lookups.Office || r.Open).Select(r => r.Module).Distinct().Prepend(Archive).Prepend(Daily).Append(Printouts).Where(m => Access.Level(_lookups.Rights, m) > 0);
+
+    async Task<Lookups> ReadLookups() => OldMenu.Limit(await _store.GetLookups());
 
     /// <summary>False for a user who may only look at the daily report.</summary>
     bool Writes => Access.Level(_lookups.Rights, Daily) == 2;
@@ -193,20 +199,20 @@ class MainForm : Form
         var old = _lookups;
         await Busy(async () =>
         {
-            var lookups = await _store.GetLookups();
+            var lookups = await ReadLookups();
             if (!Same(lookups, old)) UseLookups(lookups);
         });
         return _lookups != old;
     }
 
-    async Task LoadLookups() => UseLookups(await _store.GetLookups());
+    async Task LoadLookups() => UseLookups(await ReadLookups());
 
     void UseLookups(Lookups lookups)
     {
         _lookups = lookups;
         // The lists were made with the old names and rights.
         foreach (var module in _pages.Keys.Where(m => m != Daily).ToList()) Drop(module);
-        ShowSide();
+        ShowBar();
     }
 
     void FillLines(DailyReport report)
@@ -310,12 +316,21 @@ class MainForm : Form
 
     bool MayLeave() => _page?.MayDiscard() ?? MayDiscard();
 
-    async void Switch(string module)
+    /// <summary>Place says where on the page to go; it runs only when the page really opens.</summary>
+    async void Switch(string module, Action? place = null)
     {
-        if (module == _module) return;
+        if (module == _module)
+        {
+            if (place == null) return;
+            Redraw(_host, false);
+            place();
+            ShowPage();
+            Redraw(_host, true);
+            return;
+        }
         if (_busy || !MayLeave())
         {
-            ShowSide();
+            MarkMenus();
             return;
         }
         // The archive may have brought in days.
@@ -328,7 +343,7 @@ class MainForm : Form
         if (_module == Daily && _dirty) (_report, _dirty, _opened, _history) = (new() { ReportDate = _report.ReportDate }, false, false, new(new()));
         else if (_page is { Touched: true } || _module == Printouts) Drop(_module);
         _module = module;
-        if (renamed) ShowSide();
+        if (renamed) ShowBar();
         // Loaded before: shown at once and read again behind it.
         var ready = module == Daily ? _opened : _page?.Loaded.IsCompleted == true;
         // Its days may have changed on the daily report since.
@@ -336,8 +351,12 @@ class MainForm : Form
         var load = Task.CompletedTask;
         try
         {
+            place?.Invoke();
+            // The day is on screen already, only another tab of it is asked for.
+            if (module == Daily && place != null && ready) ShowReport();
             ShowPage();
-            if (!ready) load = module == Daily ? Open(_report.ReportDate) : LoadOf(PageOf(module));
+            // Also when the page was loaded before but goes to another of its lists now.
+            if (!ready || module != Daily) load = module == Daily ? Open(_report.ReportDate) : LoadOf(PageOf(module));
             await Briefly(load);
         }
         finally
@@ -386,7 +405,6 @@ class MainForm : Form
         Drop(Archive);
         Switch(Archive);
         _search = "";
-        ShowSide();
     }
 
     /// <summary>Opens a day from the archive.</summary>
@@ -395,10 +413,9 @@ class MainForm : Form
         if (_busy) return;
         (_report, _opened) = (new() { ReportDate = day }, false);
         Switch(Daily);
-        ShowSide();
     }
 
-    /// <summary>The page and the side bar cover the window. While the old page stands still, the window's own colour would wipe it out.</summary>
+    /// <summary>The page and the menu bar cover the window. While the old page stands still, the window's own colour would wipe it out.</summary>
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         if (!_still) base.OnPaintBackground(e);
@@ -487,15 +504,20 @@ class MainForm : Form
         FormCaptionTextColor = NavInk;
         // Docking runs from the last added control to the first, so the filling one goes in first.
         Controls.Add(_host = new Panel { Dock = DockStyle.Fill });
-        Controls.Add(_side = SideBar());
+        Controls.Add(_bar = TopBar());
+        // It also holds the progress bar and the message of the first load.
+        PageOf(Daily);
         ShowPage();
         ResumeLayout(true);
     }
 
-    /// <summary>Puts the chosen module next to the side bar.</summary>
+    /// <summary>Puts the chosen module under the menu bar.</summary>
     void ShowPage()
     {
         var page = PageOf(_module);
+        if (page is MenuPage home && _menu != null) home.Show(_menu);
+        if (page is RegisterPage list && _place != "") list.Pick(_place);
+        _place = "";
         page.Visible = true;
         foreach (var other in _pages.Values.Where(p => p != page))
         {
@@ -511,7 +533,9 @@ class MainForm : Form
         _pages[module] = page = module switch
         {
             Daily => _main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), S(14), S(24), S(20)) },
-            "" => Nothing("هنوز هیچ بخشی از برنامه برای شما باز نشده است. از مدیر برنامه بخواهید.", Locked),
+            Home when _menu != null => new MenuPage(_store, _lookups, Go),
+            // Until the lists are read, or for good when there are no rights.
+            Home => _lookups.JobTitles.Count == 0 && _lookups.Rights == null ? new Panel { Dock = DockStyle.Fill } : Nothing("هنوز هیچ بخشی از برنامه برای شما باز نشده است. از مدیر برنامه بخواهید.", Locked),
             Printouts => new ReportsPage(_store, _lookups),
             Archive => new ReportsPage(_store, _lookups, day => BeginInvoke(() => ShowDay(day)), _search),
             _ => new RegisterPage(_store, module, _lookups),
@@ -527,10 +551,10 @@ class MainForm : Form
         return page;
     }
 
-    void ShowSide()
+    void ShowBar()
     {
-        _side.Dispose();
-        Controls.Add(_side = SideBar());
+        _bar.Dispose();
+        Controls.Add(_bar = TopBar());
     }
 
     void ShowReport()
@@ -560,52 +584,67 @@ class MainForm : Form
         if (visible) Redraw(_main, true);
     }
 
-    Control SideBar()
+    /// <summary>The tabs of the old program from the left, and what it did not have on the right.</summary>
+    Control TopBar()
     {
-        var side = new Panel { Dock = DockStyle.Right, Width = S(224), BackColor = Nav, Padding = new Padding(S(16), S(20), S(16), S(16)) };
-        var modules = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        foreach (var name in Modules)
+        var bar = Ruled(new Panel { Dock = DockStyle.Top, Height = S(57) + 1, BackColor = Nav, Padding = new Padding(S(12), S(8), S(16), S(8)), RightToLeft = RightToLeft.No }, DockStyle.Bottom);
+        var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = false };
+        _menus = OldMenu.Tabs.ToDictionary(menu => menu, menu => new TabButton(menu.Title));
+        MarkMenus();
+        foreach (var (menu, tab) in _menus)
         {
-            var module = new NavButton(name) { Checked = name == _module, Size = new Size(S(192), S(42)) };
-            module.CheckedChanged += (_, _) => { if (module.Checked) BeginInvoke(() => Switch(name)); };
-            modules.Controls.Add(module);
+            tab.CheckedChanged += (_, _) => { if (tab.Checked && menu != _menu) BeginInvoke(() => OpenMenu(menu)); };
+            // From a page back to the menu it was opened from.
+            tab.MouseClick += (_, _) => { if (menu == _menu && _module != Home) BeginInvoke(() => OpenMenu(menu)); };
+            tabs.Controls.Add(tab);
         }
-        // On a low window all of them still have to fit above the user's card.
-        modules.Resize += (_, _) => { foreach (Control module in modules.Controls) module.Height = Math.Min(S(42), modules.Height / modules.Controls.Count - module.Margin.Vertical); };
-
-        var user = new Card { Dock = DockStyle.Bottom, Height = S(174 + (_store is SqlStore ? 68 : 0)), BackColor = NavHigh, Padding = new Padding(S(10), S(10), S(10), S(8)) };
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = NavHigh };
-        void Action(string text, Action click)
+        ActionButton Drop(string text, char sign, Func<IEnumerable<Act?>> acts)
         {
-            var label = new NavLink { Text = text, Size = new Size(S(172), S(30)) };
-            label.Click += (_, _) => click();
-            actions.Controls.Add(label);
+            var button = new ActionButton(text, Look.Quiet, sign) { Dock = DockStyle.Right, RightToLeft = RightToLeft.Yes };
+            button.Click += (_, _) => { if (!_busy) RightClick.Show(button, new Point(button.Width, button.Height), acts()); };
+            return button;
         }
-        Action(Ui.Dark ? "پوسته روشن" : "پوسته تیره", () => BeginInvoke(() => SwitchTheme(!Ui.Dark)));
-        if (_store is SqlStore) Action("مدیریت دسترسی", async () => { if (!_busy) await AccessForm.Open(this); });
-        if (_store is SqlStore account) Action("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) SignOut(); });
-        Action("خروج و تغییر کاربر", () => { if (!_busy && MayLeave()) SignOut(); });
-        Action("درباره برنامه", About);
-        user.Controls.Add(actions);
-        user.Controls.Add(new Drawing((g, r) =>
-        {
-            Ui.Text(g, _user, Bold, r with { Height = S(24) }, NavInk, TextFormatFlags.Right);
-            Ui.Text(g, _source, Small, new Rectangle(r.X, S(24), r.Width - S(16), S(20)), NavMute, TextFormatFlags.Right);
-            using var dot = new SolidBrush(Color.FromArgb(0x5C, 0xC2, 0x7E));
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.FillEllipse(dot, r.Right - S(10), S(31), S(7), S(7));
-        }) { Dock = DockStyle.Top, Height = S(50), AccessibleName = $"{_user}، {_source}" });
+        bar.Controls.Add(tabs);
+        bar.Controls.Add(new UpdateBar(true) { Dock = DockStyle.Right, Width = S(110), RightToLeft = RightToLeft.Yes });
+        if (Modules.Any()) bar.Controls.Add(Drop("سایر بخش‌ها", Ui.Empty, () => Modules.Select(m => new Act(m, () => Switch(m, () => { _menu = null; MarkMenus(); })))));
+        bar.Controls.Add(Drop(_user, Ui.People, () =>
+        [
+            new(_source, null), null,
+            new(Ui.Dark ? "پوسته روشن" : "پوسته تیره", () => SwitchTheme(!Ui.Dark)),
+            .. _store is SqlStore account ? new Act?[] { new("مدیریت دسترسی", OpenAccess), new("تغییر رمز عبور", () => { if (!_busy && MayLeave() && PasswordForm.Ask(this, account)) SignOut(); }) } : [],
+            new("درباره برنامه", About, "F1"), null,
+            new("خروج و تغییر کاربر", () => { if (!_busy && MayLeave()) SignOut(); }),
+        ]));
+        bar.Controls.Add(new Drawing((g, r) => DrawLogo(g, new Rectangle(r.Right - S(61), S(1), S(61), S(36)))) { Dock = DockStyle.Right, Width = S(67), AccessibleName = "سامانه پیمانکاران" });
+        return bar;
+    }
 
-        side.Controls.Add(new UpdateBar(true) { Bounds = new Rectangle(S(16), S(62), S(192), S(22)) });
-        Ruled(side, DockStyle.Left);
-        side.Controls.Add(modules);
-        side.Controls.Add(user);
-        side.Controls.Add(new Drawing((g, r) =>
+    /// <summary>Changes the tabs in place: a new bar would blink.</summary>
+    void MarkMenus()
+    {
+        var shown = OldMenu.For(_lookups, _extra).ToList();
+        foreach (var (menu, tab) in _menus) (tab.Visible, tab.Checked) = (shown.Contains(menu), menu == _menu);
+    }
+
+    async void OpenAccess()
+    {
+        if (!_busy) await AccessForm.Open(this);
+    }
+
+    void OpenMenu(MenuTab menu) => Switch(Home, () => _menu = menu);
+
+    /// <summary>What a button of the menu opens.</summary>
+    void Go(MenuEntry item)
+    {
+        if (item.Does == MenuDoes.People) OpenAccess();
+        else if (item.Does == MenuDoes.Tab)
         {
-            DrawLogo(g, new Rectangle(r.Right - S(40), 0, S(40), S(40)));
-            Ui.Text(g, "سامانه پیمانکاران", Bold, new Rectangle(0, 0, r.Width - S(50), S(40)), NavInk, TextFormatFlags.Right);
-        }) { Dock = DockStyle.Top, Height = S(66), AccessibleName = "سامانه پیمانکاران" });
-        return side;
+            var menu = OldMenu.Target(item);
+            _extra.Add(menu);
+            Switch(Home, () => { _menu = menu; MarkMenus(); });
+        }
+        else if (item.Part == Daily) Switch(Daily, () => _tab = int.Parse(item.Place));
+        else Switch(item.Part, () => _place = item.Place);
     }
 
     /// <summary>Back to the login screen. The caller has already asked about unsaved changes.</summary>
@@ -852,6 +891,7 @@ class MainForm : Form
 
     Control TabStrip()
     {
+        while (!_lookups.Has($"{_tab}") && _tab < 3) _tab++;
         var strip = Ruled(new Panel { Dock = DockStyle.Top, Height = S(44) + 1, Padding = new Padding(S(12), 0, S(10), 0) }, DockStyle.Bottom);
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false, Padding = new Padding(0, S(4), 0, 0), Visible = _tab == 0 && Writes };
@@ -870,11 +910,14 @@ class MainForm : Form
             {
                 if (!tab.Checked) return;
                 _grid?.EndEdit();
+                Redraw(_entry, false);
                 (_tab, actions.Visible) = (i, i == 0 && Writes);
                 ShowTab();
+                Redraw(_entry, true);
             };
             return tab;
         }).ToArray();
+        foreach (var (i, tab) in _tabs.Index()) tab.Visible = _lookups.Has($"{i}");
         tabs.Controls.AddRange(_tabs);
         strip.Controls.Add(tabs);
         strip.Controls.Add(actions);

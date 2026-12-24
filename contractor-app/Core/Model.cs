@@ -91,6 +91,12 @@ public record Lookups(List<JobTitle> JobTitles, List<Machine> Machines, List<str
     public bool Office { get; init; }
     /// <summary>The parts of the app this user has, see Access. Null means all.</summary>
     public Dictionary<string, int>? Rights { get; init; }
+    /// <summary>The user's department in the old program, which decides the tabs of the menu. Empty when it is not known.</summary>
+    public string Department { get; init; } = "";
+    /// <summary>The lists and the tabs of the daily report the department has, see OldMenu. Null means all.</summary>
+    public string[]? Places { get; init; }
+
+    public bool Has(string place) => Places?.Contains(place) != false;
     /// <summary>Every contractor for the office, only the own name for a contractor.</summary>
     public List<string> Contractors { get; init; } = [];
 }

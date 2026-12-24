@@ -28,6 +28,7 @@ partial class RegisterPage : Panel, IShortcuts
     readonly ActionButton _newer = new("جدیدتر", Look.Quiet), _older = new("قدیمی‌تر", Look.Quiet), _excel = new("خروجی اکسل", Look.Quiet);
 
     Register _register;
+    Dictionary<Register, TabButton> _tabs = [];
     EntryGrid _grid = null!;
     List<Line> _lines = [];
     readonly List<Row> _removed = [];
@@ -38,7 +39,7 @@ partial class RegisterPage : Panel, IShortcuts
     int _skip, _total, _load;
     bool _dirty, _loading, _saving, _refused;
 
-    /// <summary>The first load of the rows.</summary>
+    /// <summary>The first load of the rows, or of the list last gone to.</summary>
     public Task Loaded { get; private set; } = Task.CompletedTask;
 
     /// <summary>Changed since it was read, even if only by an empty new row.</summary>
@@ -49,7 +50,7 @@ partial class RegisterPage : Panel, IShortcuts
 
     public RegisterPage(IReportStore store, string module, Lookups lookups)
     {
-        var registers = Registers.All.Where(r => r.Module == module && (lookups.Office || r.Open)).ToArray();
+        var registers = Registers.All.Where(r => r.Module == module && (lookups.Office || r.Open) && lookups.Has(r.Name)).ToArray();
         _lookups = lookups;
         (_store, _register, Dock, Padding) = (store, registers[0], DockStyle.Fill, new Padding(S(24), S(14), S(24), S(20)));
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(4), S(2), S(6)) };
@@ -73,6 +74,12 @@ partial class RegisterPage : Panel, IShortcuts
     {
         base.OnCreateControl();
         if (_load == 0) await (Loaded = LoadRows());
+    }
+
+    /// <summary>Goes to one list of the module.</summary>
+    public void Pick(string table)
+    {
+        if (_tabs.Keys.FirstOrDefault(r => r.Name == table) is { } register) _tabs[register].Checked = true;
     }
 
     /// <summary>False while saving, or when the user wants to keep the unsaved changes.</summary>
@@ -438,14 +445,14 @@ partial class RegisterPage : Panel, IShortcuts
     Control TabStrip(Register[] registers)
     {
         var strip = Ruled(new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(44) + 1, WrapContents = false, Padding = new Padding(S(10), 0, S(12), 0) }, DockStyle.Bottom);
-        var tabs = registers.ToDictionary(r => r, r => new TabButton(r.Title) { Checked = r == _register });
-        foreach (var (register, tab) in tabs)
+        _tabs = registers.ToDictionary(r => r, r => new TabButton(r.Title) { Checked = r == _register });
+        foreach (var (register, tab) in _tabs)
         {
             tab.CheckedChanged += async (_, _) =>
             {
                 if (!tab.Checked || register == _register) return;
-                if (MayDiscard()) await Switch(register);
-                else tabs[_register].Checked = true;
+                if (MayDiscard()) await (Loaded = Switch(register));
+                else _tabs[_register].Checked = true;
             };
             strip.Controls.Add(tab);
         }
