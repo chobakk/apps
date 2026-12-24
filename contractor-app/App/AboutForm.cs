@@ -27,9 +27,9 @@ class AboutForm : Form
         void Place(Control c, int x, int y, int width, int height) { c.SetBounds(S(x), S(y), S(width), S(height)); Controls.Add(c); }
 
         var (check, close) = (new ActionButton("بررسی به‌روزرسانی", Look.Primary), new ActionButton("بستن") { DialogResult = DialogResult.Cancel });
-        Place(new Drawing((g, r) => DrawLogo(g, r)) { AccessibleName = "نشان برنامه" }, 684, 20, 48, 48);
-        Place(new Label { Text = "سامانه پیمانکاران", Font = Heading }, 372, 18, 300, 28);
-        Place(new Label { Text = Shamsi.Digits($"نسخه {typeof(AboutForm).Assembly.GetName().Version!.ToString(3)}"), ForeColor = Mute }, 372, 46, 300, 24);
+        Place(new Drawing((g, r) => DrawLogo(g, r)) { AccessibleName = "نشان برنامه" }, 652, 20, 80, 48);
+        Place(new Label { Text = "سامانه پیمانکاران", Font = Heading }, 340, 18, 300, 28);
+        Place(new Label { Text = Shamsi.Digits($"نسخه {typeof(AboutForm).Assembly.GetName().Version!.ToString(3)}"), ForeColor = Mute }, 340, 46, 300, 24);
         Place(check, 562, 84, 170, 36);
         Place(new UpdateBar(false), 28, 84, 522, 36);
 

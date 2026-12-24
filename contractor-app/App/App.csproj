@@ -7,7 +7,7 @@
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
     <RootNamespace>ContractorApp.App</RootNamespace>
     <AssemblyName>ContractorApp</AssemblyName>
-    <!-- The mark of Ui.DrawLogo, redrawn for each size. -->
+    <!-- The symbol of the logo, drawn for each size, with a white edge for dark taskbars. -->
     <ApplicationIcon>app.ico</ApplicationIcon>
     <PublishSingleFile>true</PublishSingleFile>
     <PublishSelfContained>true</PublishSelfContained>
@@ -20,7 +20,7 @@
     <!-- release.sh runs the vpk tool of the same version. -->
     <PackageReference Include="Velopack" Version="1.2.161" />
     <ProjectReference Include="../Core/Core.csproj" />
-    <EmbeddedResource Include="app.ico" />
+    <EmbeddedResource Include="app.ico;logo-light.png;logo-dark.png" />
     <!-- What people read in the about window; release.sh wants a heading for every version. -->
     <EmbeddedResource Include="changelog.txt" />
     <AssemblyMetadata Include="AdminHash" Value="$(ADMIN_HASH)" Condition="'$(ADMIN_HASH)' != ''" />

@@ -39,11 +39,10 @@ class LoginForm : Form
         void Place(Control c, int y, int height) { c.SetBounds(S(32), S(y), S(336), S(height)); Controls.Add(c); }
         Controls.Add(new Drawing((g, r) =>
         {
-            DrawShed(g, new Rectangle(S(16), S(8), S(116), r.Height - S(8)), Color.FromArgb(90, Strong));
-            DrawLogo(g, new Rectangle(r.Right - S(80), S(20), S(48), S(48)));
-            Ui.Text(g, "سامانه پیمانکاران", Title, new Rectangle(S(32), S(20), r.Width - S(124), S(48)), NavInk, TextFormatFlags.Right);
-        }) { Dock = DockStyle.Top, Height = S(88), BackColor = Dark ? Nav : Ui.Pick, AccessibleName = "سامانه پیمانکاران" });
-        var update = new UpdateBar(true) { BackColor = Dark ? Nav : Ui.Pick, Bounds = new Rectangle(S(32), S(62), S(276), S(22)) };
+            DrawLogo(g, new Rectangle(r.Right - S(137), S(8), S(113), S(84)), true);
+            Ui.Text(g, "سامانه پیمانکاران", Title, new Rectangle(S(8), S(20), r.Width - S(157), S(48)), NavInk, TextFormatFlags.Right);
+        }) { Dock = DockStyle.Top, Height = S(100), BackColor = Dark ? Nav : Ui.Pick, AccessibleName = "سامانه پیمانکاران" });
+        var update = new UpdateBar(true) { BackColor = Dark ? Nav : Ui.Pick, Bounds = new Rectangle(S(32), S(66), S(219), S(22)) };
         Controls.Add(update);
         update.BringToFront();
         Place(_modes, 104, 41);
