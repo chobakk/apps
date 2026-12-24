@@ -615,7 +615,7 @@ class MainForm : Form
             new("درباره برنامه", About, "F1"), null,
             new("خروج و تغییر کاربر", () => { if (!_busy && MayLeave()) SignOut(); }),
         ]));
-        bar.Controls.Add(new Drawing((g, r) => DrawLogo(g, new Rectangle(r.Right - S(36), S(1), S(36), S(36)))) { Dock = DockStyle.Right, Width = S(42), AccessibleName = "سامانه پیمانکاران" });
+        bar.Controls.Add(new Drawing((g, r) => DrawLogo(g, new Rectangle(r.Right - S(61), S(1), S(61), S(36)))) { Dock = DockStyle.Right, Width = S(67), AccessibleName = "سامانه پیمانکاران" });
         return bar;
     }
 

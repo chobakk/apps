@@ -120,32 +120,18 @@ static class Ui
         Text(g, text, Body, new Rectangle(r.X, circle.Bottom + S(12), r.Width, S(30)), Mute);
     }) { Dock = DockStyle.Fill, AccessibleName = text };
 
-    /// <summary>The front of a steel shed, drawn along the floor of the area: columns, a roof truss and the bays behind each other.</summary>
-    public static void DrawShed(Graphics g, Rectangle r, Color color)
-    {
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        using var pen = new Pen(color, S(3) / 2f);
-        var (floor, eave, ridge, step) = (r.Bottom - 1, r.Y + r.Height * 0.62f, r.Y + r.Height * 0.2f, r.Width / 8f);
-        float Roof(int i) => ridge + (eave - S(8) - ridge) * Math.Abs(i - 4) / 4f;
-        g.DrawLine(pen, r.X, eave, r.Right, eave);
-        for (var i = 0; i <= 8; i++)
-        {
-            var x = r.X + i * step;
-            g.DrawLine(pen, x, Roof(i), x, i % 4 == 0 && i != 4 ? floor : eave);
-            if (i == 8) break;
-            g.DrawLine(pen, x, Roof(i), x + step, Roof(i + 1));
-            g.DrawLine(pen, i < 4 ? x : x + step, eave, i < 4 ? x + step : x, Roof(i < 4 ? i + 1 : i));
-        }
-    }
+    static readonly Image LightLogo = new Bitmap(typeof(Ui), "logo-light.png"), DarkLogo = new Bitmap(typeof(Ui), "logo-dark.png");
 
-    public static void DrawLogo(Graphics g, Rectangle r)
+    /// <summary>The symbol, with the company name under it when asked, as large as fits in the middle of the area.</summary>
+    public static void DrawLogo(Graphics g, Rectangle r, bool name = false)
     {
-        Box(g, r, Accent, Accent, 20);
-        using var pen = new Pen(OnAccent, r.Width * 0.065f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
-        PointF P(float x, float y) => new(r.X + r.Width * x / 40, r.Y + r.Height * y / 40);
-        g.DrawLines(pen, [P(8, 28), P(20, 12), P(32, 28), P(8, 28)]);
-        g.DrawLine(pen, P(12, 28), P(12, 23));
-        g.DrawLine(pen, P(28, 28), P(28, 23));
+        var image = Dark ? DarkLogo : LightLogo;
+        // The symbol is the upper part of the picture.
+        var (width, height) = (image.Width, name ? image.Height : image.Height * 0.8f);
+        var zoom = Math.Min(r.Width / (float)width, r.Height / height);
+        var (w, h) = (width * zoom, height * zoom);
+        (g.InterpolationMode, g.PixelOffsetMode) = (InterpolationMode.HighQualityBicubic, PixelOffsetMode.HighQuality);
+        g.DrawImage(image, new RectangleF(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2, w, h), new RectangleF(0, 0, width, height), GraphicsUnit.Pixel);
     }
 
     /// <summary>A one-pixel rule along one side of a panel.</summary>
