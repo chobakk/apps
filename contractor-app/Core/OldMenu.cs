@@ -13,7 +13,7 @@ public record MenuEntry(string Text, int X, int Y, int Width, MenuDoes Does = Me
 /// <summary>Department is who sees the tab in the old program.</summary>
 public record MenuTab(string Title, string Department, params MenuEntry[] Items);
 
-/// <summary>The main menu, as in the old program: the same tabs, buttons, order and places. A button without Does did nothing there and has no page here either.</summary>
+/// <summary>The main menu, as in the old program: the same tabs, buttons, order and places. Names keep its spelling mistakes on purpose. A button without Does did nothing there and has no page here either.</summary>
 public static class OldMenu
 {
     public const string Activities = "0", People = "1", Machines = "2", Notes = "3", Materials = "materials", All = "all";
@@ -33,15 +33,15 @@ public static class OldMenu
         // Fitup, Weld, New TP and Joint Details did nothing in the old program; this one has the lists.
         new("CivilQC", "CivilQC",
             Go("Fitup", 14, 4, 96, Piping, "Tbl_Fitup"), Go("Weld", 113, 4, 96, Piping, "Tbl_Weld"), new("RT", 213, 4, 96), new("UT", 313, 4, 96), new("PT", 413, 4, 96),
-            Of(MenuKind.Label, 517, 4, 242, "Test Package No"), Of(MenuKind.Text, 517, 28, 244, "Test Package No"), Of(MenuKind.Label, 769, 4, 130, "Report Print Preview"), new("Print Preview", 765, 28, 124)),
-        new("PipingTO", "PipingTO", new MenuEntry("Support Joint Details", 14, 3, 144)),
+            Of(MenuKind.Label, 517, 4, 242, "Test Package No No"), Of(MenuKind.Text, 517, 28, 244, "Test Package No"), Of(MenuKind.Label, 769, 4, 130, "Report Print Preview"), new("Print Preveiw", 765, 28, 124)),
+        new("PipingTO", "PipingTO", new MenuEntry("Support Hoint Details", 14, 3, 144)),
         new("PipingQC", "PipingQC",
             Go("New TP", 14, 3, 96, Piping, "Tbl_TestPKG"), new("Add Joint TP", 113, 3, 96), new("Add Supp TP", 213, 3, 96), new("Fin & Result", 313, 3, 96), new("Print TP", 413, 3, 96),
             Go("Joint Details", 513, 3, 96, Piping, "Tbl_Joint"), new("TP Status", 613, 3, 96), new("Reporting", 713, 3, 96)),
         new("Planning", "Planning",
             Go("Report Comment", 20, 21, 192, Access.Daily, Notes), Go("Narrative", 20, 53, 192, Access.Daily, Activities), Go("General Information & HSE", 20, 85, 192, Access.Daily, Notes),
             Jump("Machinery", 117), Jump("Warehouse", 149), Jump("Manpower", 181),
-            Of(MenuKind.Label, 280, 9, 242, "Daily Report No."), Of(MenuKind.Number, 280, 33, 244, "Daily Report No."), Of(MenuKind.Label, 532, 9, 130, "Report Print Preview"), Print("Print Preview", 528, 33, 124, All),
+            Of(MenuKind.Label, 280, 9, 242, "Daily Report No."), Of(MenuKind.Number, 280, 33, 244, "Daily Report No."), Of(MenuKind.Label, 532, 9, 130, "Report Print Preview"), Print("Print Preveiw", 528, 33, 124, All),
             Print("General", 280, 69, 120, Notes), Print("Narrative", 404, 69, 120, Activities), Print("Manpower", 280, 97, 120, People), Print("Machinery", 404, 97, 120, Machines),
             Print("Material", 280, 125, 120, Materials, Store), new("PMS", 404, 125, 120)),
         new("DCC", "Dcc", Go("DATA", 20, 21, 192, Documents, "Tbl_DCC"), new("TQ", 20, 56, 192), new("MOM", 20, 89, 192)),
