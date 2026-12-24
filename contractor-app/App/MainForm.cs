@@ -588,7 +588,7 @@ class MainForm : Form
     Control TopBar()
     {
         var bar = Ruled(new Panel { Dock = DockStyle.Top, Height = S(57) + 1, BackColor = Nav, Padding = new Padding(S(12), S(8), S(16), S(8)), RightToLeft = RightToLeft.No }, DockStyle.Bottom);
-        var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = false };
+        var tabs = new FlowLayoutPanel { Dock = DockStyle.Left, WrapContents = false, AutoSize = true };
         _menus = OldMenu.Tabs.ToDictionary(menu => menu, menu => new TabButton(menu.Title));
         MarkMenus();
         foreach (var (menu, tab) in _menus)
@@ -604,8 +604,15 @@ class MainForm : Form
             button.Click += (_, _) => { if (!_busy) RightClick.Show(button, new Point(button.Width, button.Height), acts()); };
             return button;
         }
-        bar.Controls.Add(tabs);
-        bar.Controls.Add(new UpdateBar(true) { Dock = DockStyle.Right, Width = S(110), RightToLeft = RightToLeft.Yes });
+        var (left, update) = (new Panel { Dock = DockStyle.Fill }, new UpdateBar(true) { RightToLeft = RightToLeft.Yes });
+        left.Controls.AddRange(update, tabs);
+        // On a small screen the last tab needs the room more than the update line.
+        left.Layout += (_, _) =>
+        {
+            var start = Math.Max(tabs.Right, left.Width - S(110));
+            update.SetBounds(start, 0, Math.Max(0, left.Width - start), left.Height);
+        };
+        bar.Controls.Add(left);
         if (Modules.Any()) bar.Controls.Add(Drop("سایر بخش‌ها", Ui.Empty, () => Modules.Select(m => new Act(m, () => Switch(m, () => { _menu = null; MarkMenus(); })))));
         bar.Controls.Add(Drop(_user, Ui.People, () =>
         [
