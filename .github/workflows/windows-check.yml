@@ -26,7 +26,7 @@ jobs:
         run: |
           mkdir contractor-app/old && cd contractor-app/old
           for f in ContractorApp.Desktop-win-Setup.exe ContractorApp.Desktop-1.2.0-full.nupkg releases.win.json; do curl -sSfL -o $f https://github.com/chobakk/contractor-app-releases/releases/download/v1.2.0/$f; done
-          hash=$(unzip -p ContractorApp.Desktop-1.2.0-full.nupkg '*/ContractorApp.dll' | grep -aoE '0x0200[0-9A-Fa-f]{136}' | head -1); [[ -n $hash ]]
+          hash=$(/c/Windows/System32/tar.exe -xOf ContractorApp.Desktop-1.2.0-full.nupkg 'lib/app/ContractorApp.dll' | grep -aoE '0x0200[0-9A-Fa-f]{136}' | head -1); [[ -n $hash ]]
           echo "::add-mask::$hash"; echo "ADMIN_HASH=$hash" >> $GITHUB_ENV
       - shell: bash
         run: |
