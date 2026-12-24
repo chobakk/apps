@@ -38,13 +38,13 @@ def find(name, kind=None, wait=10, last=False):
         for w in windows():
             try:
                 for d in w.descendants():
-                    if d.window_text() == name and (kind is None or d.element_info.control_type == kind) and d.is_visible():
+                    if d.element_info.name == name and (kind is None or d.element_info.control_type == kind) and d.is_visible():
                         hits.append(d)
             except Exception:
                 pass
         if hits: return hits[-1 if last else 0]
         if time.time() > end:
-            names = sorted({d.window_text() for w in windows() for d in w.descendants()})
+            names = sorted({d.element_info.name for w in windows() for d in w.descendants()})
             raise LookupError(f"{name!r} not found; there are {names[:80]}")
         time.sleep(.2)
 

@@ -10,7 +10,7 @@ class Github(http.server.BaseHTTPRequestHandler):
     """The answers of GitHub as they will be once the new version is out."""
     def do_GET(self):
         log.append(self.path); file = new / self.path.split("/")[-1].split("?")[0]
-        if "/releases" in self.path and not file.is_file():
+        if self.path.startswith("/repos/"):
             data = json.dumps([{"name": "1.3.0", "prerelease": False, "published_at": "2026-12-24T12:00:00Z", "assets": [{"name": f.name, "url": f"https://api.github.com/f/{f.name}", "browser_download_url": f"https://api.github.com/f/{f.name}", "content_type": "application/octet-stream"} for f in new.iterdir()]}]).encode()
         else: data = file.read_bytes()
         self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
@@ -28,7 +28,9 @@ def _():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), Github)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain("cert.pem", "key.pem"); server.socket = tls.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    start(exe); time.sleep(20); shot("update-old-login"); print("  asked for", log)
+    start(exe)
+    for n in range(8): shot(f"update-bar-{n}") if n < 3 else None; time.sleep(2.5)
+    shot("update-old-login"); print("  asked for", log)
     texts = [x.window_text() for w in windows() for x in w.descendants()]; print("  says", [t for t in texts if "نسخه" in t or "گیت" in t])
     for w in windows(): w.close()
     time.sleep(3); d.proc.poll() is None and d.proc.kill()

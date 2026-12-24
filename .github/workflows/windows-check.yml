@@ -41,7 +41,13 @@ jobs:
           certutil -addstore -f Root cert.pem >/dev/null; echo "127.0.0.1 api.github.com" >> /c/Windows/System32/drivers/etc/hosts
           python update.py "$(cygpath -w ../../contractor-app/Releases)"
       - if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: shots-${{ matrix.part }}
-          path: .github/windows-check/shots
+        name: Pictures
+        shell: bash
+        run: |
+          cd .github/windows-check && python - <<'P'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob("shots/*.png")):
+              i, b = Image.open(f).convert("RGB"), io.BytesIO(); i.save(b, "JPEG", quality=72); s = base64.b64encode(b.getvalue()).decode()
+              for n in range(0, len(s), 8000): print("IMG", os.path.basename(f)[:-4], s[n:n + 8000])
+          P
