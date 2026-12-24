@@ -38,6 +38,7 @@ class MainForm : Form
     MenuTab? _menu;
     /// <summary>Tabs that a button of the menu has brought up, as Planning does.</summary>
     readonly HashSet<MenuTab> _extra = [];
+    Dictionary<MenuTab, TabButton> _menus = [];
     /// <summary>The pages made so far, by module. One is in sight, the others wait hidden.</summary>
     readonly Dictionary<string, Control> _pages = [];
     RegisterPage? _page => _pages.GetValueOrDefault(_module) as RegisterPage;
@@ -321,13 +322,15 @@ class MainForm : Form
         if (module == _module)
         {
             if (place == null) return;
+            Redraw(_host, false);
             place();
             ShowPage();
+            Redraw(_host, true);
             return;
         }
         if (_busy || !MayLeave())
         {
-            ShowBar();
+            MarkMenus();
             return;
         }
         // The archive may have brought in days.
@@ -352,7 +355,8 @@ class MainForm : Form
             // The day is on screen already, only another tab of it is asked for.
             if (module == Daily && place != null && ready) ShowReport();
             ShowPage();
-            if (!ready) load = module == Daily ? Open(_report.ReportDate) : LoadOf(PageOf(module));
+            // Also when the page was loaded before but goes to another of its lists now.
+            if (!ready || module != Daily) load = module == Daily ? Open(_report.ReportDate) : LoadOf(PageOf(module));
             await Briefly(load);
         }
         finally
@@ -401,7 +405,6 @@ class MainForm : Form
         Drop(Archive);
         Switch(Archive);
         _search = "";
-        ShowBar();
     }
 
     /// <summary>Opens a day from the archive.</summary>
@@ -410,7 +413,6 @@ class MainForm : Form
         if (_busy) return;
         (_report, _opened) = (new() { ReportDate = day }, false);
         Switch(Daily);
-        ShowBar();
     }
 
     /// <summary>The page and the menu bar cover the window. While the old page stands still, the window's own colour would wipe it out.</summary>
@@ -587,10 +589,11 @@ class MainForm : Form
     {
         var bar = Ruled(new Panel { Dock = DockStyle.Top, Height = S(57) + 1, BackColor = Nav, Padding = new Padding(S(12), S(8), S(16), S(8)), RightToLeft = RightToLeft.No }, DockStyle.Bottom);
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = false };
-        foreach (var menu in OldMenu.For(_lookups, _extra))
+        _menus = OldMenu.Tabs.ToDictionary(menu => menu, menu => new TabButton(menu.Title));
+        MarkMenus();
+        foreach (var (menu, tab) in _menus)
         {
-            var tab = new TabButton(menu.Title) { Checked = menu == _menu };
-            tab.CheckedChanged += (_, _) => { if (tab.Checked) BeginInvoke(() => OpenMenu(menu)); };
+            tab.CheckedChanged += (_, _) => { if (tab.Checked && menu != _menu) BeginInvoke(() => OpenMenu(menu)); };
             // From a page back to the menu it was opened from.
             tab.MouseClick += (_, _) => { if (menu == _menu && _module != Home) BeginInvoke(() => OpenMenu(menu)); };
             tabs.Controls.Add(tab);
@@ -603,7 +606,7 @@ class MainForm : Form
         }
         bar.Controls.Add(tabs);
         bar.Controls.Add(new UpdateBar(true) { Dock = DockStyle.Right, Width = S(110), RightToLeft = RightToLeft.Yes });
-        if (Modules.Any()) bar.Controls.Add(Drop("سایر بخش‌ها", Ui.Empty, () => Modules.Select(m => new Act(m, () => Switch(m, () => { _menu = null; ShowBar(); })))));
+        if (Modules.Any()) bar.Controls.Add(Drop("سایر بخش‌ها", Ui.Empty, () => Modules.Select(m => new Act(m, () => Switch(m, () => { _menu = null; MarkMenus(); })))));
         bar.Controls.Add(Drop(_user, Ui.People, () =>
         [
             new(_source, null), null,
@@ -614,6 +617,13 @@ class MainForm : Form
         ]));
         bar.Controls.Add(new Drawing((g, r) => DrawLogo(g, new Rectangle(r.Right - S(36), S(1), S(36), S(36)))) { Dock = DockStyle.Right, Width = S(42), AccessibleName = "سامانه پیمانکاران" });
         return bar;
+    }
+
+    /// <summary>Changes the tabs in place: a new bar would blink.</summary>
+    void MarkMenus()
+    {
+        var shown = OldMenu.For(_lookups, _extra).ToList();
+        foreach (var (menu, tab) in _menus) (tab.Visible, tab.Checked) = (shown.Contains(menu), menu == _menu);
     }
 
     async void OpenAccess()
@@ -631,7 +641,7 @@ class MainForm : Form
         {
             var menu = OldMenu.Target(item);
             _extra.Add(menu);
-            Switch(Home, () => { _menu = menu; ShowBar(); });
+            Switch(Home, () => { _menu = menu; MarkMenus(); });
         }
         else if (item.Part == Daily) Switch(Daily, () => _tab = int.Parse(item.Place));
         else Switch(item.Part, () => _place = item.Place);
@@ -900,8 +910,10 @@ class MainForm : Form
             {
                 if (!tab.Checked) return;
                 _grid?.EndEdit();
+                Redraw(_entry, false);
                 (_tab, actions.Visible) = (i, i == 0 && Writes);
                 ShowTab();
+                Redraw(_entry, true);
             };
             return tab;
         }).ToArray();

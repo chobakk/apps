@@ -39,7 +39,7 @@ partial class RegisterPage : Panel, IShortcuts
     int _skip, _total, _load;
     bool _dirty, _loading, _saving, _refused;
 
-    /// <summary>The first load of the rows.</summary>
+    /// <summary>The first load of the rows, or of the list last gone to.</summary>
     public Task Loaded { get; private set; } = Task.CompletedTask;
 
     /// <summary>Changed since it was read, even if only by an empty new row.</summary>
@@ -451,7 +451,7 @@ partial class RegisterPage : Panel, IShortcuts
             tab.CheckedChanged += async (_, _) =>
             {
                 if (!tab.Checked || register == _register) return;
-                if (MayDiscard()) await Switch(register);
+                if (MayDiscard()) await (Loaded = Switch(register));
                 else _tabs[_register].Checked = true;
             };
             strip.Controls.Add(tab);
