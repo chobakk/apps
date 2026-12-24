@@ -17,6 +17,12 @@ class Github(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
 
+def desktop(name):
+    for _ in range(2):
+        send_keys("{VK_LWIN down}d{VK_LWIN up}"); time.sleep(2.5)
+        if _ == 0: shot("desktop-" + name)
+
+
 screen()
 
 
@@ -25,6 +31,7 @@ def _():
     print("  installed", version()); assert version().startswith("1.2.0")
     settings = pathlib.Path(os.environ["LOCALAPPDATA"], "ContractorApp", "settings.json"); settings.parent.mkdir(exist_ok=True)
     settings.write_text(json.dumps({"Dark": True, "Server": "keep-me", "Database": "keep-db"}))
+    desktop("before")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), Github)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain("cert.pem", "key.pem"); server.socket = tls.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -38,6 +45,7 @@ def _():
     while time.time() - before < 90 and not version().startswith("1.3.0"): time.sleep(2)
     print(f"  now {version()} after {time.time() - before:.0f} s"); assert version().startswith("1.3.0")
     time.sleep(8); shot("update-new-login"); print("  settings", settings.read_text()); assert "keep-me" in settings.read_text()
+    desktop("after")
     out = subprocess.run(["tasklist", "/fi", "imagename eq ContractorApp.exe"], capture_output=True, text=True).stdout; print(out); assert "ContractorApp.exe" in out, "not running after the update"
 
 

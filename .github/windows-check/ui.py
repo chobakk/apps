@@ -52,7 +52,7 @@ def _():
         if n:
             click("Material", "CheckBox"); send_keys("{DOWN}"); time.sleep(.5); print("  chosen", find("Material", "ComboBox").iface_value.CurrentValue); shot("warehouse-chosen")
         before = printed(); button("Print Preview", pause=.2); page = wait_print(before); time.sleep(1.5); shot(f"print-warehouse-{n}"); close_browser()
-        sheet = excel(os.path.join(tempfile.gettempdir(), f"wh{n}-{int(time.time())}.xlsx"))
+        sheet = excel(os.path.join(OUT, f"wh{n}.xlsx")); subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
         have = {latin(c) for r in page for c in r}; sheet = [r for r in sheet if any(r)]
         page = [r for r in page if any(r)]
         def same(c):
@@ -94,12 +94,18 @@ def _():
     send_keys("{F1}"); time.sleep(1.5); shot("about-light"); send_keys("{ESC}"); time.sleep(.5)
 
 
+def open_menu():
+    return [m.element_info.name for w in windows() for m in w.descendants(control_type="MenuItem") if m.element_info.name == "بانک گزارش روزانه" and m.is_visible()]
+
+
 @check("dark theme: tabs, user menu, other parts")
 def _():
     button("کاربر نمونه"); shot("user-menu-light"); click("پوسته تیره", pause=3); shot("dark-first")
     for t in TABS: tab(t); shot(f"tab-dark-{t}"); assert on() == [t]
     button("کاربر نمونه"); shot("user-menu-dark"); send_keys("{ESC}"); time.sleep(.4)
-    button("سایر بخش‌ها"); shot("other-menu-dark"); send_keys("{ESC}"); time.sleep(.4)
+    button("سایر بخش‌ها"); shot("other-menu-dark"); assert open_menu(); send_keys("{ESC}"); time.sleep(.6); assert not open_menu(), "menu stays after Esc"
+    button("سایر بخش‌ها"); assert open_menu(); tab("Setting"); shot("menu-left"); assert not open_menu(), "menu stays after a click elsewhere"
+    button("سایر بخش‌ها"); click("صورت‌وضعیت", pause=2.5); shot("invoices-dark"); assert not open_menu(); print("  marked on a page without a tab", on())
     tab("Planning"); button("Narrative", pause=2); shot("daily-dark"); send_keys("{F1}"); time.sleep(1.5); shot("about-dark"); send_keys("{ESC}"); time.sleep(.5)
 
 
