@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [update, 125, 150]
+        part: [update, 100, 125, 150]
     env:
       PYTHONUTF8: 1
     steps:

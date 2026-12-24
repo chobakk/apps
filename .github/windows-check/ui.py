@@ -18,6 +18,7 @@ def _():
 
 @check("every tab opens and is marked")
 def _():
+    last, menu = find("IndexDCC", "RadioButton").rectangle(), find("سایر بخش‌ها", "Button").rectangle(); print("  last tab ends at", last.right, "and the menus start at", menu.left); assert last.right <= menu.left
     for t in TABS:
         tab(t); shot(f"tab-light-{t}"); assert on() == [t], (t, on())
 
@@ -116,6 +117,7 @@ def _(): refresh("dark")
 @check("small window 1340x700")
 def _():
     main_window().iface_transform.Resize(1340, 700); time.sleep(1); tab("Planning"); shot("small-planning"); button("Narrative", pause=2); shot("small-daily"); tab("Warehouse"); shot("small-warehouse")
+    last, menu = find("IndexDCC", "RadioButton").rectangle(), find("سایر بخش‌ها", "Button").rectangle(); print("  small:", main_window().rectangle(), "last tab ends at", last.right, "and the menus start at", menu.left); assert last.right <= menu.left
 
 
 @check("dark sign-in after a restart")
