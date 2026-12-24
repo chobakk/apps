@@ -66,6 +66,13 @@ public class MenuTests
     }
 
     [Fact]
+    public void The_choice_of_a_report_is_from_the_list_it_prints()
+    {
+        foreach (var tab in OldMenu.Tabs.Where(t => t.Items.Any(i => i.Kind == MenuKind.Filter)))
+            Assert.Single(tab.Items.Where(i => i.Kind == MenuKind.Filter || i.Does is MenuDoes.Print or MenuDoes.Excel).Select(i => i.Place).Distinct());
+    }
+
+    [Fact]
     public void A_part_of_the_daily_report_prints_alone()
     {
         DailyReport report = new() { ReportDate = new(2026, 12, 22), Narratives = [new() { Activity = "work" }], Comments = new() { Hse = "helmet" } };
