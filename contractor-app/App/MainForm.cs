@@ -424,8 +424,8 @@ class MainForm : Form
     async Task Import(string filter)
     {
         if (_busy || !MayDiscard()) return;
-        _dirty = false;
         if (!ExchangeFiles.Import(this, _store, _lookups, filter)) return;
+        _dirty = false;
         (_lookups, _days) = (new([], [], [], []), []);
         await Open(_report.ReportDate);
     }
@@ -751,7 +751,8 @@ class MainForm : Form
         [
             ("رفتن به امروز", async () => await Open(_today)), ("چاپ", PrintReport), ("PDF", async () => await SavePdf()), ("خروجی اکسل", SaveExcel),
             .. Writes ? new (string, Action)[] { ("ورود از اکسل", async () => await Import(ExchangeFiles.ExcelFilter)) } : [],
-            .. Access.Files(_lookups.Rights, 1) ? new (string, Action)[] { ("خروجی فایل", Export) } : [],
+            // Whoever enters the contractors' reports at the office also makes their login files, and the window offers only that.
+            .. Access.Files(_lookups.Rights, 1) || _lookups.Office && Writes ? new (string, Action)[] { ("خروجی فایل", Export) } : [],
             .. Access.Files(_lookups.Rights, 2) ? new (string, Action)[] { ("ورود فایل", async () => await Import(ExchangeFiles.Filter)) } : [],
         ];
         foreach (var (text, click) in links)

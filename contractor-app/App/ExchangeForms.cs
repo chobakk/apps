@@ -60,22 +60,26 @@ class ExportForm : Form
         var progress = new ProgressBar { Dock = DockStyle.Top, Height = S(3), Style = ProgressBarStyle.Marquee, Visible = false };
 
         Controls.Add(progress);
-        Place(new Label { Text = "گزارش‌های این بازه و همه ردیف‌های این پیمانکار", ForeColor = Mute }, 32, 20, 336, 24);
+        var reports = Access.Files(lookups.Rights, 1);
+        if (reports) Place(new Label { Text = "گزارش‌های این بازه و همه ردیف‌های این پیمانکار", ForeColor = Mute }, 32, 20, 336, 24);
         Place(new Label { Text = "نام پیمانکار", ForeColor = Mute }, 32, 56, 336, 22);
         Place(new Field(name), 32, 78, 336, 34);
-        Place(new Label { Text = "از تاریخ", ForeColor = Mute }, 208, 122, 160, 22);
-        Place(fromField, 208, 144, 160, 34);
-        Place(new Label { Text = "تا تاریخ", ForeColor = Mute }, 32, 122, 160, 22);
-        Place(toField, 32, 144, 160, 34);
+        if (reports)
+        {
+            Place(new Label { Text = "از تاریخ", ForeColor = Mute }, 208, 122, 160, 22);
+            Place(fromField, 208, 144, 160, 34);
+            Place(new Label { Text = "تا تاریخ", ForeColor = Mute }, 32, 122, 160, 22);
+            Place(toField, 32, 144, 160, 34);
+        }
         Place(message, 32, 188, 336, 50);
-        Place(make, 208, 254, 160, 34);
+        if (reports) Place(make, 208, 254, 160, 34);
         Place(close, 32, 254, 160, 34);
         if (lookups.Office)
         {
             Place(new Label { Text = "پیمانکار با فایل ورود، رمز خود را می‌سازد یا رمز فراموش‌شده را عوض می‌کند.", ForeColor = Mute }, 32, 306, 336, 50);
             Place(login, 32, 364, 336, 34);
         }
-        (AcceptButton, CancelButton) = (make, close);
+        (AcceptButton, CancelButton) = (reports ? make : login, close);
         FormClosing += (_, e) => e.Cancel = progress.Visible;
 
         void Show(string text, bool error) => (message.Text, message.ForeColor) = (text, error ? Bad : Ink);
