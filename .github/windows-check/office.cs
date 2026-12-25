@@ -28,7 +28,7 @@ if (args[0] == "make")
         CREATE TABLE Tbl_WeatherDaily (ID int IDENTITY PRIMARY KEY, ReportNo nvarchar(20), ReportDate date, SiteStatus nvarchar(20), WorkShift nvarchar(20), TempMin nvarchar(5), TempMax nvarchar(5), RV rowversion);
         CREATE TABLE Tbl_CommentPlanning (ID int IDENTITY PRIMARY KEY, ReportNo nvarchar(20), ConcernsFirst nvarchar(500), ConcernsSecond nvarchar(500), CommentHSE nvarchar(500));
         CREATE TABLE Tbl_Users (UserID nvarchar(10) NOT NULL, UserName nvarchar(50) NOT NULL, Pass nvarchar(50), Department nvarchar(50), Active bit, RV rowversion, PRIMARY KEY (UserID, UserName));
-        INSERT Tbl_Users (UserID, UserName, Pass, Department, Active) VALUES ('101', N'کاربر دفتر', 'Office-1', 'Planning', 1);
+        INSERT Tbl_Users (UserID, UserName, Pass, Department, Active) VALUES ('101', N'کاربر دفتر', 'Office-1', 'Planning', 1), ('102', N'مدیر دفتر', 'Office-2', 'Administration', 1);
         """);
     var sample = new SampleStore(new(2026, 1, 1));
     var lists = await sample.GetLookups();

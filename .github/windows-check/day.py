@@ -10,10 +10,10 @@ stored = lambda: json.loads(open(os.path.join(HOME, "reports.json"), encoding="u
 cell = lambda column, row: f"{column} Row {row}"
 
 
-def office():
+def office(user="101"):
     computer("office"); start()
     if not list(hits("نام سرور", "Edit")) and not list(hits("نام سرور")): tab("شبکه دفتر")
-    fill("نام سرور", SERVER); fill("نام کاربری (خالی: حساب ویندوز)", "101"); fill("رمز عبور", "Office-1"); fill("نام پایگاه داده", "OfficeSample")
+    fill("نام سرور", SERVER); fill("نام کاربری (خالی: حساب ویندوز)", user); fill("رمز عبور", "Office-" + user[-1]); fill("نام پایگاه داده", "OfficeSample")
     button("ورود", pause=0); find("سایر بخش‌ها", "Button", 30); time.sleep(1.5); daily()
 
 
@@ -69,7 +69,7 @@ computers = {}
 
 @check("office: signs in, makes a login file for two contractors")
 def _():
-    screen(1920, 1080); office(); shot("office-daily"); login_file(ONE, os.path.join(FILES, "login1.gozaresh")); login_file(TWO, os.path.join(FILES, "login2.gozaresh")); quit()
+    screen(1920, 1080); office("102"); shot("office-daily"); login_file(ONE, os.path.join(FILES, "login1.gozaresh")); login_file(TWO, os.path.join(FILES, "login2.gozaresh")); quit()
 
 
 @check("contractor 1, small laptop, no internet: opens the login file and chooses a password")
@@ -145,10 +145,15 @@ def _():
 
 @check("forgotten password: used, foreign and new login files")
 def _():
-    login_file(ONE, os.path.join(FILES, "login1-new.gozaresh")); quit(); computer("one"); screen(1366, 768); start()
+    quit(); office("102"); login_file(ONE, os.path.join(FILES, "login1-new.gozaresh")); quit(); computer("one"); screen(1366, 768); start()
     for file, answer_ in (("login1", "قبلاً استفاده شده"), ("login2", "مال «")): button("رمز را فراموش کرده‌ام", pause=0); dialog(os.path.join(FILES, file + ".gozaresh")); say(told(answer_)); shot("refused-" + file)
     button("رمز را فراموش کرده‌ام", pause=0); dialog(os.path.join(FILES, "login1-new.gozaresh")); fill("رمز عبور دلخواه", "Zagros-Snow-9"); fill("تکرار رمز", "Zagros-Snow-9"); button("ذخیره و ورود", pause=0); find("سایر بخش‌ها", "Button", 40); time.sleep(1); assert len(stored()["reports"]) == 2; quit()
     start(); sign_in("Karun-River-7", False); told("نام کاربری یا رمز عبور درست نیست"); sign_in("Zagros-Snow-9"); daily(); shot("after-reset"); quit()
+
+
+@check("office: someone of Planning, who imports the Excel files, can make a login file too")
+def _():
+    screen(1920, 1080); office("101"); login_file(TWO, os.path.join(FILES, "login2-new.gozaresh"))
 
 
 finish()
