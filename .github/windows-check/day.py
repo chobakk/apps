@@ -11,7 +11,7 @@ cell = lambda column, row: f"{column} Row {row}"
 
 
 def office(user="101"):
-    computer("office"); start()
+    screen(1920, 1080); computer("office"); start()
     if not list(hits("نام سرور", "Edit")) and not list(hits("نام سرور")): tab("شبکه دفتر")
     fill("نام سرور", SERVER); fill("نام کاربری (خالی: حساب ویندوز)", user); fill("رمز عبور", "Office-" + user[-1]); fill("نام پایگاه داده", "OfficeSample")
     button("ورود", pause=0); find("سایر بخش‌ها", "Button", 30); time.sleep(1.5); daily()
@@ -48,11 +48,13 @@ def activity(*values):
 def part(start_of): return next(n for n in names("RadioButton") if n.startswith(start_of))
 
 
-def number(column, row, value): click(cell(column, row), pause=.3); keys(value, .2); send_keys("{ENTER}"); time.sleep(.2)
+def number(column, row, value):
+    """A small screen shows only some rows, so the arrows go to the one."""
+    click(min((n for n in names() if n.startswith(column + " Row ")), key=lambda n: int(n.split()[-1])), pause=.3); send_keys("^{UP}" + "{DOWN}" * (row - 1), pause=.05); time.sleep(.2); keys(value, .2); send_keys("{ENTER}"); time.sleep(.2)
 
 
 def excel():
-    button("خروجی اکسل", pause=0); path = dialog(folder=FILES); time.sleep(1.5); say("opened by Windows:", programs()); shot("after-excel"); tidy(); assert os.path.getsize(path) > 3000; return path
+    button("خروجی اکسل", pause=0); path = dialog(folder=FILES, kind=".xlsx"); time.sleep(1.5); say("opened by Windows:", programs()); shot("after-excel"); tidy(); assert os.path.getsize(path) > 3000; return path
 
 
 def bring(path, button_name="ورود از اکسل"):
@@ -69,7 +71,7 @@ computers = {}
 
 @check("office: signs in, makes a login file for two contractors")
 def _():
-    screen(1920, 1080); office("102"); shot("office-daily"); login_file(ONE, os.path.join(FILES, "login1.gozaresh")); login_file(TWO, os.path.join(FILES, "login2.gozaresh")); quit()
+    office("102"); shot("office-daily"); login_file(ONE, os.path.join(FILES, "login1.gozaresh")); login_file(TWO, os.path.join(FILES, "login2.gozaresh")); quit()
 
 
 @check("contractor 1, small laptop, no internet: opens the login file and chooses a password")
@@ -102,28 +104,36 @@ def _():
 @check("contractor 1: yesterday gets its own number, then print, PDF and Excel without internet")
 def _():
     button("روز قبل", pause=1.5); shot("yesterday"); say("number", find("شماره", "Edit").iface_value.CurrentValue); activity("ا", "واحد ۱۰۰", "آرماتوربندی", "", "", "", "", "4.5", "تن"); button("ذخیره گزارش", pause=1.5); say(texts())
-    button("روز بعد", pause=1.5); button("چاپ", pause=4); say("opened by Windows:", programs()); shot("print"); tidy()
-    button("PDF", pause=0); pdf = dialog(folder=FILES); end = time.time() + 60
+    button("روز بعد", pause=1.5); button("چاپ", pause=9); say("opened by Windows:", programs()); shot("print"); tidy()
+    button("PDF", pause=0); pdf = dialog(folder=FILES, kind=".pdf"); end = time.time() + 60
     while not os.path.exists(pdf) and time.time() < end: time.sleep(.5)
     time.sleep(2); say("PDF", os.path.getsize(pdf)); shot("pdf"); tidy(); computers["one"] = excel()
 
 
 @check("contractor 1: goods received, and the .gozaresh file")
 def _():
-    tab("Warehouse"); shot("warehouse-contractor"); button("ورود کالا به انبار", pause=2); shot("goods"); button("افزودن ردیف", pause=.5); shot("goods-row"); say(names()[:60])
+    tab("Warehouse"); shot("warehouse-contractor"); button("ورود کالا به انبار", pause=2); shot("goods"); button("افزودن ردیف", pause=.5)
+    for v in ("1405/10/04", "میلگرد"): keys(v, .2); send_keys("{TAB}"); time.sleep(.6); shot("goods-row")
+    if [w for w in windows() if w.window_text() != "سامانه پیمانکاران"] or list(hits("انتخاب", "Button")): send_keys("{ENTER}"); time.sleep(.5)
+    for v in ("۱۲۵۰.۵", "BL-77"): keys(v, .2); send_keys("{TAB}"); time.sleep(.2)
+    shot("goods-filled"); button("ذخیره", pause=1.5); say(texts()); shot("goods-saved"); say(json.dumps({k: v for k, v in stored().items() if k != "reports"}, ensure_ascii=False)[:3000])
+    daily(); button("خروجی فایل", pause=1); shot("contractor-export"); button("ساخت فایل", pause=0); computers["goods"] = dialog(folder=FILES, kind=".gozaresh"); say(told("ذخیره شد")); button("بستن")
 
 
-@check("contractor 2, Persian Windows, dark: the same day")
+@check("contractor 2, Persian Windows: the same day")
 def _():
-    subprocess.run(["powershell", "-c", "Set-Culture fa-IR"], check=True); computer("two"); first_time(os.path.join(FILES, "login2.gozaresh"), "reza", "Dena-Mountain-8"); daily()
-    tab("ابری"); fill("بیشینه دما", "20"); activity("ا", "واحد ۳۰۰", "نصب ستون فلزی", "نصب ستون دهانه اول", "C-301", "ستون", "1-2", "۲٫۲۵", "عدد"); shot("two-activity")
-    tab(part("نیروی")); time.sleep(.8); number("بومی روز", 12, "9"); tab(part("ماشین")); time.sleep(.8); number("فعال روز", 1, "2"); button("ذخیره گزارش", pause=1.5); say(texts()); shot("two-saved")
-    computers["two"] = excel(); quit(); subprocess.run(["powershell", "-c", "Set-Culture en-US"], check=True)
+    subprocess.run(["powershell", "-c", "Set-Culture fa-IR"], check=True)
+    try:
+        computer("two"); first_time(os.path.join(FILES, "login2.gozaresh"), "reza", "Dena-Mountain-8"); daily()
+        tab("ابری"); fill("بیشینه دما", "20"); activity("ا", "واحد ۳۰۰", "نصب ستون فلزی", "نصب ستون دهانه اول", "C-301", "ستون", "1-2", "۲٫۲۵", "عدد"); shot("two-activity")
+        tab(part("نیروی")); time.sleep(.8); number("بومی روز", 12, "9"); tab(part("ماشین")); time.sleep(.8); number("فعال روز", 1, "2"); button("ذخیره گزارش", pause=1.5); say(texts()); shot("two-saved")
+        computers["two"] = excel(); quit()
+    finally: subprocess.run(["powershell", "-c", "Set-Culture en-US"], check=True)
 
 
 @check("office: imports both files into the same day")
 def _():
-    screen(1920, 1080); office()
+    office()
     for who in ("one", "two"): bring(computers[who]); apply(); say(json.dumps(office_day(), ensure_ascii=False)); shot("office-after-" + who)
     day = office_day(); say(json.dumps(office_day(yesterday), ensure_ascii=False))
     assert [w.split("|")[0] for w in day["Work"]] == [ONE, ONE, TWO] and [w.split("|")[8] for w in day["Work"]] == ["12.5", "32", "2.25"], day["Work"]
@@ -131,21 +141,32 @@ def _():
     assert len(day["Machines"]) == 3 and "نقشه محور D" in day["Notes"] and day["Weather"].startswith("آفتابی"), day
 
 
+@check("office: the .gozaresh file with the goods of contractor 1")
+def _():
+    office("102"); bring(computers["goods"], "ورود فایل"); apply(); day = office_day(); say(json.dumps(day, ensure_ascii=False)); assert len(day["Goods"]) == 1 and "1250.5" in day["Goods"][0] and ONE in day["Goods"][0] and len(day["Work"]) == 3, day
+
+
+@check("office: unsaved work stays marked as unsaved when no file is chosen")
+def _():
+    office(); button("افزایش بیشینه دما"); button("ورود از اکسل", pause=0); answer(True); time.sleep(1); send_keys("{ESC}"); time.sleep(1); shot("no-file-chosen")
+    d.main().close(); time.sleep(1); shot("asks-again"); assert d.proc.poll() is None, "closed without asking, the change is lost"; answer(True); time.sleep(2)
+
+
 @check("office: the same file again changes nothing")
 def _():
-    before = office_day(); bring(computers["one"]); assert not find("اعمال", "Button").is_enabled(); button("بستن", pause=1); assert office_day() == before
+    office(); before = office_day(); bring(computers["one"]); assert not find("اعمال", "Button").is_enabled(); button("بستن", pause=1); assert office_day() == before
 
 
 @check("contractor 1: corrects the day; the office replaces only those rows")
 def _():
     quit(); computer("one"); screen(1366, 768); start(); sign_in("Karun-River-7"); daily(); number("مقدار", 1, "13.75"); shot("corrected"); button("ذخیره گزارش", pause=1.5); os.remove(computers["one"]); path = excel(); quit()
-    screen(1920, 1080); office(); bring(path); button("جایگزینی همه موارد متفاوت"); shot("replace-all"); apply(); day = office_day(); say(json.dumps(day, ensure_ascii=False))
+    office(); bring(path); button("جایگزینی همه موارد متفاوت"); shot("replace-all"); apply(); day = office_day(); say(json.dumps(day, ensure_ascii=False))
     assert sorted(w.split("|")[8] for w in day["Work"]) == ["13.75", "2.25", "32"], day["Work"]
 
 
 @check("forgotten password: used, foreign and new login files")
 def _():
-    quit(); office("102"); login_file(ONE, os.path.join(FILES, "login1-new.gozaresh")); quit(); computer("one"); screen(1366, 768); start()
+    office("102"); login_file(ONE, os.path.join(FILES, "login1-new.gozaresh")); quit(); computer("one"); screen(1366, 768); start()
     for file, answer_ in (("login1", "قبلاً استفاده شده"), ("login2", "مال «")): button("رمز را فراموش کرده‌ام", pause=0); dialog(os.path.join(FILES, file + ".gozaresh")); say(told(answer_)); shot("refused-" + file)
     button("رمز را فراموش کرده‌ام", pause=0); dialog(os.path.join(FILES, "login1-new.gozaresh")); fill("رمز عبور دلخواه", "Zagros-Snow-9"); fill("تکرار رمز", "Zagros-Snow-9"); button("ذخیره و ورود", pause=0); find("سایر بخش‌ها", "Button", 40); time.sleep(1); assert len(stored()["reports"]) == 2; quit()
     start(); sign_in("Karun-River-7", False); told("نام کاربری یا رمز عبور درست نیست"); sign_in("Zagros-Snow-9"); daily(); shot("after-reset"); quit()
@@ -153,7 +174,7 @@ def _():
 
 @check("office: someone of Planning, who imports the Excel files, can make a login file too")
 def _():
-    screen(1920, 1080); office("101"); login_file(TWO, os.path.join(FILES, "login2-new.gozaresh"))
+    office("101"); login_file(TWO, os.path.join(FILES, "login2-new.gozaresh")); shot("planning-login-file")
 
 
 finish()

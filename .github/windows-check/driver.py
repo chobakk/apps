@@ -83,7 +83,7 @@ def fill(name, text):
     click(name, pause=.2); send_keys("^a{DELETE}"); keys(text, .2)
 
 
-def dialog(path=None, folder=None):
+def dialog(path=None, folder=None, kind=""):
     """Answers the file window of Windows: with a path, or with the name it proposes in this folder. Returns the path."""
     end = time.time() + 15
     while not (box := [w for w in Desktop(backend="win32").windows(class_name="#32770") if w.process_id() == proc.pid]):
@@ -91,7 +91,7 @@ def dialog(path=None, folder=None):
         time.sleep(.2)
     time.sleep(.8)
     if folder:
-        name = next(e.window_text() for e in box[0].descendants(class_name="Edit") if e.window_text()); path = os.path.join(folder, name); say("proposed name", name)
+        name = next(e.window_text() for e in box[0].descendants(class_name="Edit") if e.window_text()); path = os.path.join(folder, name if name.endswith(kind) else name + kind); say("proposed name", name)
     send_keys("^a"); keys(path, .3); send_keys("{ENTER}"); time.sleep(1.2); return path
 
 
@@ -134,6 +134,7 @@ def programs(): return subprocess.run(["powershell", "-c", "(Get-Process | ? Mai
 
 
 def tidy():
+    if proc is None or proc.poll() is not None: return
     for p in ("notepad.exe", "msedge.exe", "chrome.exe", "firefox.exe", "OpenWith.exe"): subprocess.run(["taskkill", "/f", "/im", p], capture_output=True)
     time.sleep(.5); main().set_focus(); time.sleep(.3)
 
@@ -143,7 +144,7 @@ def check(name):
         print(f"\n== {name}"); begun = time.time()
         try: f(); results.append((name, "PASS"))
         except Exception as e:
-            traceback.print_exc(file=sys.stdout); results.append((name, f"FAIL {type(e).__name__}: {str(e)[:400]}")); shot("fail-" + re.sub(r"\W+", "-", name)[:40])
+            traceback.print_exc(file=sys.stdout); results.append((name, f"FAIL {type(e).__name__}: {str(e)[:400]}")); shot("fail-" + re.sub(r"\W+", "-", name)[:40]); tidy()
         say(f"took {time.time() - begun:.0f} s"); return f
     return run
 
