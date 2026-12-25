@@ -44,7 +44,8 @@ def hits(name, kind=None):
 def find(name, kind=None, wait=10):
     end = time.time() + wait
     while True:
-        if found := list(hits(name, kind)): return found[0]
+        # A box and the caption over it have the same name.
+        if found := sorted(hits(name, kind), key=lambda x: x.element_info.control_type in ("Text", "Window")): return found[0]
         if time.time() > end: raise LookupError(f"{name!r} not found; there are {names()[:90]}")
         time.sleep(.15)
 
