@@ -15,7 +15,7 @@ public static partial class Excel
 {
     const string Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main", Office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", Package = "http://schemas.openxmlformats.org/package/2006";
 
-    /// <summary>Sheets with a fixed, filterable heading. A decimal cell becomes a number, anything else text, so a value that starts with = never runs as a formula.</summary>
+    /// <summary>Sheets with a fixed, filterable heading. A decimal cell becomes a number, anything else text, so a value that starts with = never runs as a formula. A column without numbers is text for Excel too, or a typed 1-2 becomes a date and 0017 becomes 17.</summary>
     public static byte[] File(Tab[] tabs, bool english = false)
     {
         using var file = new MemoryStream();
@@ -34,20 +34,21 @@ public static partial class Excel
             Part("[Content_Types].xml", $"""<Types xmlns="{Package}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{type}sheet.main+xml"/>{Each(no => $"""<Override PartName="/xl/worksheets/sheet{no}.xml" ContentType="{type}worksheet+xml"/>""")}<Override PartName="/xl/styles.xml" ContentType="{type}styles+xml"/></Types>""");
             Part("_rels/.rels", $"""<Relationships xmlns="{Package}/relationships"><Relationship Id="rId1" Type="{Office}/officeDocument" Target="xl/workbook.xml"/></Relationships>""");
             Part("xl/_rels/workbook.xml.rels", $"""<Relationships xmlns="{Package}/relationships">{Each(no => $"""<Relationship Id="rId{no}" Type="{Office}/worksheet" Target="worksheets/sheet{no}.xml"/>""")}<Relationship Id="styles" Type="{Office}/styles" Target="styles.xml"/></Relationships>""");
-            Part("xl/styles.xml", $"""<styleSheet xmlns="{Main}"><fonts count="2"><font><sz val="11"/><name val="Tahoma"/></font><font><b/><sz val="11"/><name val="Tahoma"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border/><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3"><xf/><xf borderId="1" applyBorder="1"/><xf fontId="1" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>""");
+            Part("xl/styles.xml", $"""<styleSheet xmlns="{Main}"><fonts count="2"><font><sz val="11"/><name val="Tahoma"/></font><font><b/><sz val="11"/><name val="Tahoma"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border/><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf/><xf borderId="1" applyBorder="1"/><xf fontId="1" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment wrapText="1"/></xf><xf numFmtId="49" borderId="1" applyNumberFormat="1" applyBorder="1"/><xf numFmtId="49" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>""");
             Part("xl/workbook.xml", $"""<workbook xmlns="{Main}" xmlns:r="{Office}"><sheets>{Each(no => $"""<sheet name="{Name(no)}" sheetId="{no}" r:id="rId{no}"/>""")}</sheets><definedNames>{Each(no => $"""<definedName name="_xlnm._FilterDatabase" localSheetId="{no - 1}" hidden="1">'{Name(no)}'!{Area(no)}</definedName>""")}</definedNames></workbook>""");
 
             foreach (var (index, (_, columns, rows)) in tabs.Index())
             {
                 var sheet = new StringBuilder($"""<worksheet xmlns="{Main}"><sheetViews><sheetView{(english ? "" : " rightToLeft=\"1\"")} workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>""");
+                var text = columns.Select((_, i) => !rows.Any(r => r[i] is decimal)).ToArray();
                 // The filter button covers part of the heading.
-                foreach (var (i, c) in columns.Index()) sheet.Append($"""<col min="{i + 1}" max="{i + 1}" width="{Math.Max(c.Weight * 1.4, c.Title.Split(' ').Max(word => word.Length) + 7).ToString(CultureInfo.InvariantCulture)}" customWidth="1"/>""");
+                foreach (var (i, c) in columns.Index()) sheet.Append($"""<col min="{i + 1}" max="{i + 1}" width="{Math.Max(c.Weight * 1.4, c.Title.Split(' ').Max(word => word.Length) + 7).ToString(CultureInfo.InvariantCulture)}" customWidth="1"{(text[i] ? " style=\"4\"" : "")}/>""");
                 sheet.Append("</cols><sheetData>");
                 void Row(IEnumerable<object> cells, int style)
                 {
                     sheet.Append("<row>");
-                    foreach (var cell in cells)
-                        sheet.Append(cell is decimal n ? $"""<c s="{style}"><v>{n.ToString(CultureInfo.InvariantCulture)}</v></c>""" : $"""<c s="{style}" t="inlineStr"><is><t xml:space="preserve">{Text($"{cell}")}</t></is></c>""");
+                    foreach (var (i, cell) in cells.Index())
+                        sheet.Append(cell is decimal n ? $"""<c s="{style}"><v>{n.ToString(CultureInfo.InvariantCulture)}</v></c>""" : $"""<c s="{(style == 1 && text[i] ? 3 : style)}" t="inlineStr"><is><t xml:space="preserve">{Text($"{cell}")}</t></is></c>""");
                     sheet.Append("</row>");
                 }
                 Row(columns.Select(c => c.Title), 2);

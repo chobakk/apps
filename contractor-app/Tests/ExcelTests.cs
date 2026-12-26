@@ -47,6 +47,9 @@ public class ExcelTests
         Assert.Equal("1", root.Descendants(ns + "sheetView").Single().Attribute("rightToLeft")!.Value);
         Assert.Equal(["کالا", "مقدار", "=1+1 <&>"], root.Descendants(ns + "t").Select(t => t.Value));
         Assert.Equal("12.5", root.Descendants(ns + "v").Single().Value);
+        // Text format for the text column, also below the last row; none for the numbers.
+        Assert.Equal(["4", null], root.Descendants(ns + "col").Select(c => c.Attribute("style")?.Value));
+        Assert.Equal(["2", "2", "3", "1"], root.Descendants(ns + "c").Select(c => c.Attribute("s")!.Value));
         Assert.Empty(root.Descendants(ns + "f"));
         Assert.NotNull(zip.GetEntry("xl/worksheets/sheet2.xml"));
     }
