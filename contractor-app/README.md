@@ -102,6 +102,10 @@ Publishing needs the secrets `RELEASE_TOKEN` and `ADMIN_HASH` in this repository
 
 The files are not signed with a certificate, so Windows SmartScreen warns at the first install.
 
+## What the developer gets to know
+
+`Core/Reporter.cs` tells the developer's manager app the PC's name, a hashed device code, the app version and when the app was last used, and sends crashes (types and methods, no messages) and the feedback people write in درباره برنامه. No report, name or other data of the app goes with it. In return the manager app can show an announcement, require an update or block a device. It is all off while `ReportSettings.Url` is empty, and without internet the app works as always.
+
 ## Not done yet
 
 - `Weather.SiteStatus` holds the weather and `WorkShift` the shift. The matching table was empty, so this reading needs confirming.

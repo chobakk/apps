@@ -83,6 +83,9 @@ partial class RegisterPage : Panel, IShortcuts
     }
 
     /// <summary>False while saving, or when the user wants to keep the unsaved changes.</summary>
+    /// <summary>Nothing typed here would be lost.</summary>
+    public bool Clean => !_saving && !_dirty && !_grid.IsCurrentCellDirty;
+
     public bool MayDiscard()
     {
         if (_saving) return false;

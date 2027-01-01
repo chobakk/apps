@@ -6,7 +6,7 @@ namespace ContractorApp.App;
 /// <summary>What the login form remembers on this computer. Never a password.</summary>
 class Settings
 {
-    static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ContractorApp");
+    public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ContractorApp");
     static readonly string FilePath = Path.Combine(Folder, "settings.json");
 
     /// <summary>Where the data of a computer without a connection goes, unless the user picks another place.</summary>

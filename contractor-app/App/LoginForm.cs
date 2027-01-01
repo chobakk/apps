@@ -59,6 +59,7 @@ class LoginForm : Form
 
         (_file, _new) = _settings.DataFile == "" ? (Settings.LocalData, true) : (_settings.DataFile, false);
         Tabs();
+        Notices.Watch(this, () => _enter.Enabled, () => true);
 
         _enter.Click += async (_, _) => await SignIn();
         _test.Click += async (_, _) => await Try(async () =>

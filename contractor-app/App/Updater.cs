@@ -17,6 +17,21 @@ static class Updater
     /// <summary>Joins a check that is still running, since two at once would block each other. The result is in State.</summary>
     public static Task Check() => _running.IsCompleted ? _running = Task.Run(Download) : _running;
 
+    static UpdateManager Manager() => new(new GithubSource(Updates.Repository, null, false));
+
+    /// <summary>Installs the downloaded version now and ends the program. False when there is none.</summary>
+    public static bool Restart()
+    {
+        try
+        {
+            var manager = Manager();
+            if (!manager.IsInstalled || manager.UpdatePendingRestart is not { } update) return false;
+            manager.ApplyUpdatesAndRestart(update);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
     /// <summary>Downloads a newer version if there is one. Velopack installs it the next time the app starts, so work is never interrupted.</summary>
     static async Task Download()
     {
@@ -24,7 +39,7 @@ static class Updater
         void Show(string text, int? percent = null) => State = new(text, text, true, percent);
         try
         {
-            var manager = new UpdateManager(new GithubSource(Updates.Repository, null, false));
+            var manager = Manager();
             if (!manager.IsInstalled)
             {
                 State = new("این نسخه با فایل نصب روی رایانه نیامده است و خودش به‌روز نمی‌شود."); // the bare .exe
