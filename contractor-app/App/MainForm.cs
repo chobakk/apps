@@ -61,6 +61,7 @@ class MainForm : Form
         if (Settings.Current.Maximized) WindowState = FormWindowState.Maximized;
         Render();
         InSight = ShowWhole(this, Start);
+        Notices.Watch(this, () => InSight.IsCompleted && !_busy && !_dirty && _grid?.IsCurrentCellDirty != true && _page?.Clean != false, () => _module == Home);
         FormClosing += (_, e) => e.Cancel = !SignedOut && (_busy || !MayLeave());
         FormClosed += (_, _) =>
         {

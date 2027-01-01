@@ -10,7 +10,7 @@ interface IShortcuts
     bool Shortcut(Keys keys);
 }
 
-/// <summary>The version, a check for a newer one, and the keyboard shortcuts.</summary>
+/// <summary>The version, a check for a newer one, the keyboard shortcuts, and what the developer gets to know.</summary>
 class AboutForm : Form
 {
     static readonly (string Keys, string Text)[] Shortcuts =
@@ -46,6 +46,19 @@ class AboutForm : Form
         }
         Place(close, 28, 478, 120, 36);
         ClientSize = new Size(S(760), S(534));
+        if (Notices.Reporter.Enabled)
+        {
+            if (Notices.Reporter.State.UpdateMessage is { } message) Place(new Label { Text = message, AutoEllipsis = true }, 28, 120, 704, 22);
+            Place(new Label { Text = "این برنامه نام دستگاه، یک کد دستگاه، نسخه برنامه و زمان آخرین استفاده را برای سازنده می‌فرستد. اگر برنامه از کار بیفتد، یک گزارش فنی خطا هم ارسال می‌شود. اطلاعات خود شما ارسال نمی‌شود.", ForeColor = Mute }, 312, 470, 420, 72);
+            var feedback = new ActionButton("ارسال بازخورد");
+            Place(feedback, 156, 478, 140, 36);
+            feedback.Click += (_, _) =>
+            {
+                using var form = new FeedbackForm();
+                form.ShowDialog(this);
+            };
+            ClientSize = new Size(S(760), S(556));
+        }
         ActiveControl = check;
         CancelButton = close;
         async void Check()
