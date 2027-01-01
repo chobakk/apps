@@ -10,7 +10,7 @@ namespace ContractorApp.Core;
 /// <summary>Where reports for the developer's manager app go. Nothing here is secret: it can only submit reports. An empty Url switches everything off.</summary>
 public static class ReportSettings
 {
-    public const string Url = "", ApiKey = "", App = "contractor", AppKey = "contractor_b439661533781c882b4861c9";
+    public const string Url = "https://ezlmbhfqbwkiylagylrj.supabase.co/rest/v1/rpc/report", ApiKey = "sb_publishable_vIugnWSfIbBjua8WKs13rg_tmnWfXIT", App = "contractor", AppKey = "contractor_b439661533781c882b4861c9";
 }
 
 public record Announcement(long Id, string Title, string Body);
